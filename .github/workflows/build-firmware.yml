@@ -70,9 +70,13 @@ jobs:
             '
           ls -la out/mainline/debian-large-rootfs out/mainline/kernel
 
+      - name: 修正容器产物属主
+        run: sudo chown -R "$(id -u):$(id -g)" out
+
       - name: 生成可复现说明
         run: |
           set -eu
+          chmod u+rwx out/mainline/debian-large-rootfs
           cd out/mainline/debian-large-rootfs
           {
             printf 'result=single-pass-ci-build\n'
