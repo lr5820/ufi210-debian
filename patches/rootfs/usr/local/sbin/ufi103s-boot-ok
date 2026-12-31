@@ -1,0 +1,83 @@
+#!/bin/sh
+# Confirm a successful boot only after network, Web UI and SSH are reachable,
+# then record boot_ok and boot_ok_health on eMMC only (no old rootfs backup
+# is kept or cleaned up).
+# This helper never touches the external USB disk: U disk probing is
+# asynchronous and must not block or delay boot confirmation.
+set -u
+P=/mnt/ufi103s
+S="$P/state"
+WAIT_SECONDS=120
+
+i=0
+while [ ! -d "$S" ] && [ "$i" -lt 30 ]; do
+    sleep 1
+    i=$((i + 1))
+done
+[ -d "$S" ] || exit 0
+
+services_ready() {
+    systemctl is-active --quiet ufi103s-web.service || return 1
+    systemctl is-active --quiet ssh.service || return 1
+    ip -4 -o addr show scope global 2>/dev/null | grep -q " inet " || return 1
+    /usr/bin/python3 -c "
+import socket, sys
+for port in (8080, 22):
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    s.settimeout(2)
+    try:
+        s.connect((\"127.0.0.1\", port))
+    except OSError:
+        sys.exit(1)
+    finally:
+        s.close()
+s = socket.create_connection((\"127.0.0.1\", 8080), 2)
+try:
+    s.sendall(b\"GET / HTTP/1.0\r\nHost: localhost\r\n\r\n\")
+    data = s.recv(64)
+finally:
+    s.close()
+sys.exit(0 if data.startswith(b\"HTTP/\") else 1)
+" || return 1
+    return 0
+}
+
+start=$(date +%s)
+deadline=$((start + WAIT_SECONDS))
+while :; do
+    if services_ready; then
+        if [ -w "$S" ]; then
+            now=$(date +%s)
+            printf "%s\n" "$now" > "$S/boot_ok.tmp" || exit 0
+            mv -f "$S/boot_ok.tmp" "$S/boot_ok" || exit 0
+            printf "0\n" > "$S/boot_tries"
+            printf "result=ok waited=%ss time=%s web=8080 ssh=22\n" \
+                "$((now - start))" "$now" > "$S/boot_ok_health.tmp" 2>/dev/null \
+                && mv -f "$S/boot_ok_health.tmp" "$S/boot_ok_health" 2>/dev/null \
+                || true
+            # Flush only the persist filesystem; never a global sync (which
+            # could block on a slow external USB disk mounted by usbstore).
+            sync -f "$S" 2>/dev/null || sync "$S" 2>/dev/null || true
+        fi
+        exit 0
+    fi
+    now=$(date +%s)
+    if [ "$now" -ge "$deadline" ]; then
+        break
+    fi
+    sleep 2
+done
+
+if [ -w "$S" ]; then
+    {
+        printf "result=failed waited=%ss time=%s\n" "$((now - start))" "$now"
+        printf "web=%s ssh=%s\n" \
+            "$(systemctl is-active ufi103s-web.service 2>/dev/null)" \
+            "$(systemctl is-active ssh.service 2>/dev/null)"
+        ip -4 -o addr show scope global 2>/dev/null
+    } > "$S/boot_ok_health.tmp" 2>/dev/null \
+        && mv -f "$S/boot_ok_health.tmp" "$S/boot_ok_health" 2>/dev/null \
+        || true
+    sync -f "$S" 2>/dev/null || sync "$S" 2>/dev/null || true
+fi
+exit 1

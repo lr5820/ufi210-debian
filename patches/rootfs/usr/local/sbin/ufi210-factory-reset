@@ -1,0 +1,77 @@
+#!/bin/sh
+# UFI210 恢复出厂设置。两种触发方式：
+#   1. 网页面板“恢复出厂设置”写出 /mnt/ufi103s/state/factory_reset 后重启，
+#      开机时由 ufi210-factory-reset.service 调用 `--boot` 执行；
+#   2. 命令行直接执行 `ufi210-factory-reset [--reboot]`。
+# 保留：系统文件、/etc/ufi210* 与 root 账户（密码恢复为镜像内置的 password）。
+# 清除：面板配置/状态/日志/升级暂存、额外的 NetworkManager 连接、蓝牙配对信息、SSH 用户密钥。
+set -eu
+
+STATE=/mnt/ufi103s
+FLAG="$STATE/state/factory_reset"
+RESULT="$STATE/state/factory_reset.result"
+DEFAULTS=/usr/lib/ufi210/defaults
+
+MODE=now
+REBOOT=0
+case "${1:-}" in
+    --boot) MODE=boot ;;
+    --reboot) REBOOT=1 ;;
+    '') ;;
+    *) echo "usage: ufi210-factory-reset [--boot|--reboot]" >&2; exit 2 ;;
+esac
+
+if [ "$MODE" = boot ] && [ ! -f "$FLAG" ]; then
+    exit 0
+fi
+
+log() {
+    logger -t ufi210-factory-reset -- "$*" 2>/dev/null || true
+    echo "ufi210-factory-reset: $*" >&2
+}
+
+log "restoring factory defaults"
+
+# 1. 清空面板持久化数据
+for dir in state backup logs upgrade config; do
+    target="$STATE/$dir"
+    mkdir -p "$target" 2>/dev/null || true
+    find "$target" -mindepth 1 -maxdepth 1 ! -name 'factory_reset.result' \
+        -exec rm -rf -- {} + 2>/dev/null || true
+done
+mkdir -p "$STATE/state" "$STATE/backup" "$STATE/logs" "$STATE/upgrade" \
+    "$STATE/config" "$STATE/overlay" 2>/dev/null || true
+
+# 2. 还原面板与网络默认配置
+if [ -d "$DEFAULTS" ]; then
+    for name in ufi103s-web-auth.json ufi103s-wifi.json ufi103s-nasmount.json; do
+        [ -f "$DEFAULTS/$name" ] && install -m 0600 "$DEFAULTS/$name" "/etc/$name"
+    done
+fi
+
+# 3. 清除用户新增的 NetworkManager 连接（保留预置且默认禁用的 AP 配置）
+find /etc/NetworkManager/system-connections -maxdepth 1 -type f \
+    ! -name 'ufi210-wifi-ap.nmconnection' -delete 2>/dev/null || true
+
+# 4. 清除配对蓝牙与 SSH 现场密钥
+rm -rf /var/lib/bluetooth/* 2>/dev/null || true
+rm -rf /root/.ssh 2>/dev/null || true
+rm -f /etc/ssh/ssh_host_*_key /etc/ssh/ssh_host_*_key.pub 2>/dev/null || true
+
+# 5. 复位 USB 工作模式为默认 network 模式
+rm -f "$STATE/state/usb_mode" 2>/dev/null || true
+rm -f "$FLAG" 2>/dev/null || true
+
+{
+    printf 'result=ok\n'
+    printf 'time=%s\n' "$(date +%s 2>/dev/null || echo 0)"
+} > "$RESULT.tmp"
+mv -f "$RESULT.tmp" "$RESULT"
+sync
+
+log "factory defaults restored"
+if [ "$REBOOT" = 1 ]; then
+    sync
+    reboot -f 2>/dev/null || reboot
+fi
+exit 0

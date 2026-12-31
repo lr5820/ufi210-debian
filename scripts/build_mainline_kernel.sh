@@ -186,6 +186,19 @@ for symbol in QCOM_Q6V5_MSS QCOM_BAM_DMUX RPMSG_WWAN_CTRL; do
         || die "CONFIG_${symbol} 没有构建为模块 m"
 done
 
+# 蓝牙（板载 WCN3620 经 SMD / qcom_wcnss_bt，外加 USB/UART 适配器）与扩展网卡驱动。
+for symbol in BT_QCOMSMD BT_HCIUART BT_HCIBTUSB BT_RFCOMM BT_BNEP BT_HIDP; do
+    grep -qx "CONFIG_${symbol}=m" "$OBJ_DIR/.config" \
+        || die "CONFIG_${symbol} 没有构建为模块 m"
+done
+for symbol in USB_NET_RNDIS_HOST USB_NET_QMI_WWAN USB_NET_CDC_EEM USB_NET_CDC_MBIM \
+    USB_NET_CDC_NCM USB_NET_CDCETHER USB_NET_AX8817X USB_NET_AX88179_178A \
+    USB_NET_HUAWEI_CDC_NCM USB_NET_SMSC95XX USB_WDM USB_SERIAL_OPTION \
+    USB_RTL8152; do
+    grep -qx "CONFIG_${symbol}=m" "$OBJ_DIR/.config" \
+        || die "CONFIG_${symbol} 没有构建为模块 m"
+done
+
 log "编译 zImage、DW01 DTB 和模块"
 make -C "$SOURCE_DIR" -j"$JOBS" O="$OBJ_DIR" ARCH=arm CROSS_COMPILE="$CROSS_COMPILE" \
     zImage "qcom/$DTB_NAME" modules

@@ -19,7 +19,7 @@ MANIFEST_SECURITY_MIRROR="$SNAPSHOT_CANONICAL_ORIGIN/archive/debian-security/$DE
 RUNTIME_MIRROR="https://deb.debian.org/debian"
 RUNTIME_SECURITY_MIRROR="https://security.debian.org/debian-security"
 DEBIAN_KEYRING="${DEBIAN_KEYRING:-/usr/share/keyrings/debian-archive-keyring.gpg}"
-ROOT_PASSWORD="${ROOT_PASSWORD:-simadmin}"
+ROOT_PASSWORD="${ROOT_PASSWORD:-password}"
 IMAGE_SIZE_MB="${IMAGE_SIZE_MB:-255}"
 DATA_IMAGE_SIZE_MB="${DATA_IMAGE_SIZE_MB:-64}"
 FORCE="${FORCE:-0}"
@@ -456,7 +456,7 @@ log "安装 NetworkManager、Wi-Fi/AP、MPSS/QRTR 和 Debian adbd armhf"
 chroot "$ROOTFS" /usr/bin/qemu-arm-static /bin/bash -lc \
     "export DEBIAN_FRONTEND=noninteractive; apt-get update; \
     apt-get install -y --no-install-recommends \
-        hostapd iw libpam-systemd libqmi-utils locales modemmanager network-manager nftables qrtr-tools \
+        bluez hostapd iw libpam-systemd libqmi-utils locales modemmanager network-manager nftables python3 qrtr-tools \
         rfkill rmtfs systemd-timesyncd usr-is-merged wireless-regdb wpasupplicant; \
     apt-get install -y --no-install-recommends -t ${SUITE}-backports adbd; \
     apt-get purge -y usrmerge perl libperl5.36 perl-modules-5.36 \
@@ -578,6 +578,108 @@ install -m 0644 "$USB_MANAGEMENT_CONF" \
     "$ROOTFS/etc/NetworkManager/conf.d/10-ufi210-usb-management.conf"
 install -m 0644 "$WIFI_MAC_CONF" \
     "$ROOTFS/etc/NetworkManager/conf.d/20-ufi210-wifi-mac.conf"
+
+log "安装 UFI00 8080 网页面板、蓝牙与 USB 模式/恢复出厂/升级工具"
+install_panel_file() {
+    mode="$1"
+    rel="$2"
+    install -D -m "$mode" "$PROJECT_ROOT/patches/rootfs/$rel" "$ROOTFS/$rel"
+}
+for f in "$PROJECT_ROOT"/patches/rootfs/usr/local/lib/ufi103s/*.py; do
+    install_panel_file 0644 "usr/local/lib/ufi103s/${f##*/}"
+done
+for f in "$PROJECT_ROOT"/patches/rootfs/usr/local/sbin/ufi103s-*; do
+    install_panel_file 0755 "usr/local/sbin/${f##*/}"
+done
+for f in "$PROJECT_ROOT"/patches/rootfs/usr/local/share/ufi103s-web/*; do
+    install_panel_file 0644 "usr/local/share/ufi103s-web/${f##*/}"
+done
+for f in ufi210-usb-mode ufi210-usb-role-auto ufi210-factory-reset ufi210-sysupgrade; do
+    install_panel_file 0755 "usr/local/sbin/$f"
+done
+install_panel_file 0600 etc/ufi103s-web-auth.json
+install_panel_file 0600 etc/ufi103s-wifi.json
+install_panel_file 0644 etc/ufi103s-nasmount.json
+install_panel_file 0644 etc/ufi103s-release
+mkdir -p "$ROOTFS/usr/lib/ufi210/defaults"
+install -m 0600 "$PROJECT_ROOT/patches/rootfs/etc/ufi103s-web-auth.json" \
+    "$ROOTFS/usr/lib/ufi210/defaults/ufi103s-web-auth.json"
+install -m 0600 "$PROJECT_ROOT/patches/rootfs/etc/ufi103s-wifi.json" \
+    "$ROOTFS/usr/lib/ufi210/defaults/ufi103s-wifi.json"
+install -m 0644 "$PROJECT_ROOT/patches/rootfs/etc/ufi103s-nasmount.json" \
+    "$ROOTFS/usr/lib/ufi210/defaults/ufi103s-nasmount.json"
+for dir in state backup logs upgrade config overlay; do
+    install -d -m 0755 "$ROOTFS/mnt/ufi103s/$dir"
+done
+
+cat > "$ROOTFS/etc/systemd/system/ufi210-web.service" <<'EOF'
+[Unit]
+Description=UFI210 Debian 8080 web panel (port of UFI00 ufi103s-web)
+After=network.target NetworkManager.service ufi210-usb-gadget.service
+Wants=NetworkManager.service
+
+[Service]
+Type=simple
+Environment=PYTHONUNBUFFERED=1
+Environment=UFI103S_WEB_PORT=8080
+ExecStart=/usr/bin/python3 /usr/local/lib/ufi103s/web.py
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+cat > "$ROOTFS/etc/systemd/system/ufi210-usb-role-auto.service" <<'EOF'
+[Unit]
+Description=UFI210 switch USB working mode 90 seconds after boot
+After=ufi210-usb-gadget.service ufi210-usb-network.service local-fs.target
+Wants=ufi210-usb-gadget.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/ufi210-usb-role-auto
+TimeoutStartSec=150
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+cat > "$ROOTFS/etc/systemd/system/ufi210-factory-reset.service" <<'EOF'
+[Unit]
+Description=UFI210 apply pending factory reset request
+After=local-fs.target
+Before=ufi210-web.service NetworkManager.service bluetooth.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/ufi210-factory-reset --boot
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+cat > "$ROOTFS/etc/systemd/system/ufi210-upgrade.service" <<'EOF'
+[Unit]
+Description=UFI210 apply pending keep-data system upgrade
+After=local-fs.target
+Before=ufi210-web.service NetworkManager.service bluetooth.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/ufi210-sysupgrade boot-apply
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+cat > "$ROOTFS/etc/bluetooth/main.conf" <<'EOF'
+[Policy]
+AutoEnable=true
+EOF
 
 cat > "$ROOTFS/etc/systemd/system/ufi210-usb-gadget.service" <<'EOF'
 [Unit]
@@ -951,7 +1053,7 @@ python3 "$QCDT_BUILD_SCRIPT" \
 qcdt_sha256="$(sha256sum "$QCDT" | awk '{print $1}')"
 
 chroot "$ROOTFS" /usr/bin/qemu-arm-static /bin/bash -lc \
-    'systemctl enable ufi210-firewall ufi210-usb-gadget ufi210-usb-watchdog.timer ufi210-wcnss adbd ufi210-usb-network ssh dnsmasq NetworkManager qrtr-ns rmtfs ufi210-mpss ufi210-modem-prepare ModemManager ufi210-modem-register ufi210-modem-time-sync systemd-timesyncd fstrim.timer serial-getty@ttyGS0.service >/dev/null'
+    'systemctl enable ufi210-firewall ufi210-usb-gadget ufi210-usb-watchdog.timer ufi210-wcnss adbd ufi210-usb-network ssh dnsmasq NetworkManager qrtr-ns rmtfs ufi210-mpss ufi210-modem-prepare ModemManager ufi210-modem-register ufi210-modem-time-sync systemd-timesyncd fstrim.timer serial-getty@ttyGS0.service bluetooth.service ufi210-web.service ufi210-usb-role-auto.service ufi210-factory-reset.service ufi210-upgrade.service >/dev/null'
 
 log "清理 Debian ${TARGET_PARTITION} rootfs"
 chroot "$ROOTFS" /usr/bin/qemu-arm-static /bin/bash -lc 'apt-get clean'
@@ -1285,6 +1387,12 @@ tarball_sha256="$(sha256sum "$ROOTFS_TARBALL" | awk '{print $1}')"
     printf 'management_ingress=usb-only-rndis-ssh-tcp-adb-acm\n'
     printf 'wwan_ingress=drop-new-and-untracked\n'
     printf 'lte_apn=not-preconfigured\n'
+    printf 'web_panel=ufi103s-web-python-8080\n'
+    printf 'web_panel_password=password\n'
+    printf 'bluetooth=bluez-wcn3620-btqcomsmd-autoenable\n'
+    printf 'usb_role_auto_switch=90s\n'
+    printf 'factory_reset=panel-flag-and-cli\n'
+    printf 'keep_data_upgrade=ufi210-sysupgrade-overlay\n'
 } > "$MANIFEST"
 
 log "完成：$IMAGE"

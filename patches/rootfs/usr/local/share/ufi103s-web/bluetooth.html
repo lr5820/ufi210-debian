@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>内置蓝牙管理</title>
+  <link rel="stylesheet" href="/style.css">
+  <style>
+    .bt-wrap { max-width: 1040px; margin: 22px auto 38px; padding: 0 18px; display: flex; flex-direction: column; gap: 16px; }
+    .bt-wrap .card-head { align-items: flex-start; }
+    .bt-wrap .card-head h2 { margin-bottom: 6px; }
+    .bt-wrap .card-head .hint { margin: 0; }
+  </style>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <div>
+      <h1>内置蓝牙管理</h1>
+    </div>
+  </div>
+  <div class="top-actions">
+    <a class="btn ghost small" id="back-panel" href="/" target="_self" title="关闭本页并返回管理面板">返回管理面板</a>
+  </div>
+</header>
+
+<main class="bt-wrap">
+  <section class="card bt-card">
+    <div class="card-head">
+      <div>
+        <h2>蓝牙管理</h2>
+        <p class="hint">扫描附近蓝牙设备；配对时请在手机或蓝牙设备上确认。已配对设备可连接、断开或移除。已连接音频设备可将鼠标悬停在设备名称/MAC 上查看音频详情，并在下方设置编码与音量。需先开启蓝牙开关，扫描约 12 秒。</p>
+      </div>
+    </div>
+    <div class="control-list bt-power">
+      <div class="control-row" id="bt-row">
+        <div class="control-info">
+          <strong>蓝牙</strong>
+          <div class="small muted" id="bt-status">检测中…</div>
+        </div>
+        <label class="switch" title="蓝牙开关">
+          <input type="checkbox" id="bt-toggle" role="switch" aria-label="蓝牙开关" disabled>
+          <span class="slider"></span>
+        </label>
+      </div>
+    </div>
+    <div class="msg" id="bt-switch-msg" hidden></div>
+    <div class="bt-top">
+      <div class="bt-info small muted" id="bt-adapter-info">正在读取适配器信息…</div>
+      <div class="actions bt-actions">
+        <button class="btn primary" id="bt-scan-btn" type="button" disabled>扫描附近设备</button>
+        <button class="btn ghost" id="bt-refresh-btn" type="button">刷新列表</button>
+      </div>
+    </div>
+    <div class="bt-alias-row">
+      <label class="small muted" for="bt-alias-input">适配器名称</label>
+      <input class="text-input" id="bt-alias-input" type="text" maxlength="48" placeholder="ufi103s" autocomplete="off" disabled>
+      <button class="btn small" id="bt-alias-btn" type="button" disabled>修改名称</button>
+    </div>
+    <div class="table-wrap">
+      <table class="device-table">
+        <thead>
+          <tr><th>设备</th><th>状态</th><th>操作</th></tr>
+        </thead>
+        <tbody id="bt-devices-body">
+          <tr><td colspan="3" class="table-empty">检测中…</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="bt-audio-section">
+      <div class="bt-audio-head">
+        <h3>已连接音频设备</h3>
+        <span class="small muted">设置 A2DP 编解码器（如 SBC）与蓝牙音量，数据来自 BlueALSA</span>
+      </div>
+      <div class="table-wrap">
+        <table class="device-table audio-table">
+          <thead>
+            <tr><th>设备</th><th>编解码器</th><th>音量</th><th>延迟</th></tr>
+          </thead>
+          <tbody id="bt-audio-body">
+            <tr><td colspan="4" class="table-empty">暂无已连接音频设备</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+    <div class="msg" id="bt-msg" hidden></div>
+  </section>
+</main>
+<div class="audio-tooltip" id="bt-audio-tooltip" role="tooltip" hidden></div>
+
+<!--UFI_CSRF-->
+<script src="/dialog.js"></script>
+<script src="/bluetooth.js"></script>
+</body>
+</html>

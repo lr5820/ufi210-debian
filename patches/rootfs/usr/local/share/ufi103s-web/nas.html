@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SMB / NAS 挂载</title>
+  <link rel="stylesheet" href="/style.css">
+  <style>
+    .nas-wrap { max-width: 1120px; margin: 22px auto 38px; padding: 0 18px; display: flex; flex-direction: column; gap: 16px; }
+    .smb-card .card-head { align-items: flex-start; }
+    .smb-card h2 { margin-bottom: 6px; }
+    .smb-card .hint { margin: 0; }
+    .smb-toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 12px 0; }
+    .smb-toolbar .count { margin-left: auto; font-size: 12px; color: var(--muted); }
+    .smb-form-actions { margin-top: 14px; }
+    @media (max-width: 700px) { .smb-toolbar .count { margin-left: 0; } }
+  </style>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <div>
+      <h1>SMB / NAS 挂载</h1>
+    </div>
+  </div>
+  <div class="top-actions">
+    <a class="btn ghost small" id="back-panel" href="/" target="_self" title="关闭本页并返回管理面板">返回管理面板</a>
+  </div>
+</header>
+
+<main class="nas-wrap">
+  <section class="card smb-card">
+    <div class="card-head">
+      <div>
+        <h2>SMB / NAS 挂载</h2>
+        <p class="hint">把 NAS 的 SMB/CIFS 共享挂载到本机 <code>/mnt/nas/...</code>，供音乐播放器添加目录并扫描。这里只做客户端挂载，不提供 Samba 服务端共享。支持同时添加并挂载多个共享，每个共享使用独立挂载点。保存后由 <code>ufi103s-nasmount</code> 守护服务自动挂载或卸载；当前内核未启用 CIFS 时只保存配置，不会尝试挂载。</p>
+      </div>
+    </div>
+    <div class="smb-support" id="smb-support">正在检测 CIFS 挂载支持…</div>
+    <div class="smb-toolbar">
+      <button class="btn primary small" id="smb-add-btn" type="button">添加共享</button>
+      <button class="btn ghost small" id="smb-refresh-btn" type="button">刷新状态</button>
+      <span class="count" id="smb-count">已配置 0 个共享</span>
+    </div>
+    <div class="table-wrap">
+      <table class="device-table smb-table">
+        <thead>
+          <tr><th>共享</th><th>本地挂载点</th><th>选项</th><th>状态</th><th>操作</th></tr>
+        </thead>
+        <tbody id="smb-shares-body">
+          <tr><td colspan="5" class="table-empty">加载中…</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="card" id="smb-form-card">
+    <div class="smb-form-head">
+      <h3 id="smb-form-title">添加共享</h3>
+      <span class="small muted" id="smb-form-mode">填写 NAS 地址和共享名后保存</span>
+    </div>
+    <input type="hidden" id="smb-id">
+    <div class="smb-form-grid">
+      <label class="smb-field">
+        <span>启用</span>
+        <span class="smb-check"><input type="checkbox" id="smb-enabled" checked> 自动挂载</span>
+      </label>
+      <label class="smb-field">
+        <span>服务器地址 <em>*</em></span>
+        <input class="text-input" id="smb-host" type="text" maxlength="253" placeholder="192.168.1.1" autocomplete="off">
+      </label>
+      <label class="smb-field">
+        <span>共享名 <em>*</em></span>
+        <input class="text-input" id="smb-share" type="text" maxlength="512" placeholder="music/音乐" autocomplete="off">
+      </label>
+      <label class="smb-field">
+        <span>用户名</span>
+        <input class="text-input" id="smb-username" type="text" maxlength="128" placeholder="root" autocomplete="off">
+      </label>
+      <label class="smb-field">
+        <span>密码</span>
+        <input class="text-input" id="smb-password" type="password" maxlength="512" placeholder="可留空（来宾或无需密码）" autocomplete="new-password">
+        <span class="smb-clear" id="smb-clear-wrap" hidden><label><input type="checkbox" id="smb-clear-password"> 清除已保存密码（改为无密码）</label></span>
+      </label>
+      <label class="smb-field">
+        <span>挂载点</span>
+        <input class="text-input" id="smb-mountpoint" type="text" maxlength="512" placeholder="/mnt/nas/main（留空自动分配）" autocomplete="off">
+      </label>
+      <label class="smb-field">
+        <span>SMB 版本</span>
+        <select class="audio-select smb-select" id="smb-vers">
+          <option value="3.1.1">SMB 3.1.1</option>
+          <option value="3.0">SMB 3.0</option>
+          <option value="2.1">SMB 2.1</option>
+        </select>
+      </label>
+      <label class="smb-field">
+        <span>只读</span>
+        <span class="smb-check"><input type="checkbox" id="smb-ro"> 只读挂载（本机不能写入）</span>
+      </label>
+    </div>
+    <div class="smb-preview" id="smb-preview">连接预览：请填写服务器地址和共享名</div>
+    <div class="actions smb-form-actions">
+      <button class="btn primary" id="smb-save-btn" type="button">保存并应用</button>
+      <button class="btn ghost" id="smb-reset-btn" type="button">取消编辑</button>
+    </div>
+    <div class="msg" id="smb-msg" hidden></div>
+  </section>
+</main>
+
+<!--UFI_CSRF-->
+<script src="/dialog.js"></script>
+<script src="/nas.js"></script>
+</body>
+</html>

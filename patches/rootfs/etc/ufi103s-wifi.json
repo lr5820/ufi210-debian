@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "mode": "sta",
+  "sta": {
+    "active_id": "",
+    "networks": []
+  },
+  "ap": {
+    "ssid": "UFI210",
+    "channel": 6,
+    "encryption": "wpa2",
+    "password": "",
+    "hidden": false
+  }
+}

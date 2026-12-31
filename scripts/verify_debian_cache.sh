@@ -107,7 +107,7 @@ trap 'rm -rf -- "$tmp_dir"' EXIT
 if [[ "$TARGET_PARTITION" == large-rootfs ]]; then
     IMAGE="$tmp_dir/debian-bookworm-armhf-large-rootfs.ext4"
 fi
-EXPECTED_ROOT_HASH='$6$zu02bookworm$EkyrnT4tC/ZBMvbIhomnJMwfjZE.WmJf.aahDRaj7TO27.LiwOTWJ1HxtFvZ4o/MOl17fr4mT5hDcrAs61Sk5/'
+EXPECTED_ROOT_HASH='$6$zu02bookworm$IryIyz7QTf5VO2FrAvQYcfJL5TqG9DJton8Y0iAd3WuKw5B3wElc0uDBoZldfRy8iOL1nx8/wlCAnsqxvYPPz/'
 WCNSS_FIRMWARE_FILES=(
     wcnss.mdt
     wcnss.b00
@@ -326,7 +326,7 @@ fi
     || die "定期 TRIM 策略不匹配"
 [[ "$(manifest_value reboot_mode)" == "warm" ]] || die "重启模式不是 warm"
 [[ "$(manifest_value device_ip)" == "192.168.68.1" ]] || die "设备 IP 不匹配"
-[[ "$(manifest_value root_password)" == "simadmin" ]] || die "root 初始密码不匹配"
+[[ "$(manifest_value root_password)" == "password" ]] || die "root 初始密码不匹配"
 [[ "$(manifest_value fastboot_reboot_command)" == \
     "adb-shell-system-bin-reboot-bootloader" ]] \
     || die "Debian 进入 fastboot 的命令策略不匹配"
@@ -843,11 +843,25 @@ for required_path in \
     ./usr/sbin/ufi210-usb-adb-experiment \
     ./usr/sbin/ufi210-usb-network \
     ./usr/sbin/ufi210-wcnss-start \
+    ./usr/local/lib/ufi103s/web.py \
+    ./usr/local/sbin/ufi210-usb-mode \
+    ./usr/local/sbin/ufi210-usb-role-auto \
+    ./usr/local/sbin/ufi210-factory-reset \
+    ./usr/local/sbin/ufi210-sysupgrade \
+    ./usr/local/share/ufi103s-web/index.html \
+    ./etc/ufi103s-web-auth.json \
+    ./etc/systemd/system/ufi210-web.service \
+    ./etc/systemd/system/ufi210-usb-role-auto.service \
+    ./etc/systemd/system/ufi210-factory-reset.service \
+    ./etc/systemd/system/ufi210-upgrade.service \
+    ./etc/systemd/system/multi-user.target.wants/bluetooth.service \
+    ./etc/systemd/system/multi-user.target.wants/ufi210-web.service \
+    ./etc/systemd/system/multi-user.target.wants/ufi210-usb-role-auto.service \
     ./usr/lib/modules/7.0.0-msm8909/modules.dep; do
     grep -Fqx "$required_path" "$tmp_dir/rootfs-files.txt" \
         || die "rootfs 缺少：$required_path"
 done
-for module_name in qcom_q6v5_mss qcom_bam_dmux rpmsg_wwan_ctrl; do
+for module_name in qcom_q6v5_mss qcom_bam_dmux rpmsg_wwan_ctrl btqcomsmd; do
     grep -Eq "/${module_name}\.ko(\.(gz|xz|zst))?$" "$tmp_dir/rootfs-files.txt" \
         || die "rootfs 缺少内核模块：$module_name"
 done

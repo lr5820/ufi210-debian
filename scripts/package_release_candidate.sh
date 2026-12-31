@@ -135,25 +135,38 @@ manifest_value() {
     || die "完整逻辑 rootfs 哈希与三个分段不一致"
 [[ "$(manifest_value boot_image_sha256)" == "$boot_hash" ]] \
     || die "boot 哈希与构建清单不一致"
-for reproducibility_field in \
-    'result=passed' \
-    'comparison=byte-for-byte' \
-    'target_partition=large-rootfs'; do
-    grep -Fqx "$reproducibility_field" "$DEBIAN_OUT/REPRODUCIBILITY.txt" \
-        || die "双构建报告缺少：$reproducibility_field"
-done
-grep -Fqx "$rootfs_system_hash  system.img" \
-    "$DEBIAN_OUT/REPRODUCIBILITY.txt" \
-    || die "当前 rootfs system 分段不属于已通过双构建比较的产物"
-grep -Fqx "$rootfs_cache_hash  cache.img" \
-    "$DEBIAN_OUT/REPRODUCIBILITY.txt" \
-    || die "当前 rootfs cache 分段不属于已通过双构建比较的产物"
-grep -Fqx "$rootfs_userdata_hash  userdata.img" \
-    "$DEBIAN_OUT/REPRODUCIBILITY.txt" \
-    || die "当前 rootfs userdata 分段不属于已通过双构建比较的产物"
-grep -Fqx "$boot_hash  boot.img" \
-    "$DEBIAN_OUT/REPRODUCIBILITY.txt" \
-    || die "当前 boot 不属于已通过双构建比较的产物"
+if [[ "${SINGLE_PASS_BUILD:-0}" == "1" ]]; then
+    # CI 单次构建模式：不做双构建逐字节比较，但仍需确认报告哈希与本地产物一致。
+    log "单次构建模式：跳过双构建逐字节比较校验"
+    for pair in \
+        "$rootfs_system_hash  system.img" \
+        "$rootfs_cache_hash  cache.img" \
+        "$rootfs_userdata_hash  userdata.img" \
+        "$boot_hash  boot.img"; do
+        grep -Fqx "$pair" "$DEBIAN_OUT/REPRODUCIBILITY.txt" \
+            || die "可复现说明缺少当前产物哈希：$pair"
+    done
+else
+    for reproducibility_field in \
+        'result=passed' \
+        'comparison=byte-for-byte' \
+        'target_partition=large-rootfs'; do
+        grep -Fqx "$reproducibility_field" "$DEBIAN_OUT/REPRODUCIBILITY.txt" \
+            || die "双构建报告缺少：$reproducibility_field"
+    done
+    grep -Fqx "$rootfs_system_hash  system.img" \
+        "$DEBIAN_OUT/REPRODUCIBILITY.txt" \
+        || die "当前 rootfs system 分段不属于已通过双构建比较的产物"
+    grep -Fqx "$rootfs_cache_hash  cache.img" \
+        "$DEBIAN_OUT/REPRODUCIBILITY.txt" \
+        || die "当前 rootfs cache 分段不属于已通过双构建比较的产物"
+    grep -Fqx "$rootfs_userdata_hash  userdata.img" \
+        "$DEBIAN_OUT/REPRODUCIBILITY.txt" \
+        || die "当前 rootfs userdata 分段不属于已通过双构建比较的产物"
+    grep -Fqx "$boot_hash  boot.img" \
+        "$DEBIAN_OUT/REPRODUCIBILITY.txt" \
+        || die "当前 boot 不属于已通过双构建比较的产物"
+fi
 
 cat > "$binary_stage/INSTALL-MANIFEST.txt" <<EOF
 release_version=$VERSION

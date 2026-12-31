@@ -1,0 +1,5 @@
+#!/bin/sh
+# dhcpcd on wlan0 only in STA mode; AP mode uses the static address from NM.
+mode=$(cat /run/ufi103s/wifi-mode 2>/dev/null || echo sta)
+[ "$mode" = "sta" ] || exit 0
+exec /usr/sbin/dhcpcd -B -q -f /etc/dhcpcd.conf wlan0

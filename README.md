@@ -24,7 +24,7 @@ RAM、电源、USB、WCNSS 和 MPSS，再为对应硬件建立独立 target。
 | 主机名            | `ufi210`            |
 | USB 管理地址      | `192.168.68.1/24`   |
 | SSH 用户          | `root`              |
-| root 初始密码     | `simadmin`          |
+| root 初始密码     | `password`          |
 | TCP ADB 地址      | `192.168.68.1:5555` |
 | Wi-Fi AP SSID     | `SimAdmin`          |
 | Wi-Fi AP 初始密码 | `simadmin`          |

@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>内置WiFi管理</title>
+  <link rel="stylesheet" href="/style.css">
+  <style>
+    .wifi-wrap { max-width: 1040px; margin: 22px auto 38px; padding: 0 18px; display: flex; flex-direction: column; gap: 16px; }
+    .wifi-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
+    .wifi-card-head h2 { margin-bottom: 6px; }
+    .wifi-card-head .hint { margin: 0 0 12px; }
+    .wifi-mode-row { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; margin: 4px 0 10px; }
+    .wifi-mode-opt { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text); cursor: pointer; }
+    .wifi-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; margin-top: 12px; }
+    @media (max-width: 700px) { .wifi-form-grid { grid-template-columns: 1fr; } }
+    .wifi-field { display: flex; flex-direction: column; gap: 5px; font-size: 12px; color: var(--muted); min-width: 0; }
+    .wifi-field > span:first-child { font-weight: 600; color: #354a53; }
+    .wifi-field em { color: var(--danger); font-style: normal; }
+    .wifi-field .text-input, .wifi-field .audio-select { width: 100%; max-width: none; min-width: 0; flex: initial; padding: 8px 10px; }
+    .wifi-field .wifi-check { display: flex; align-items: center; gap: 7px; min-height: 36px; color: var(--text); font-size: 13px; }
+    .wifi-table { min-width: 560px; }
+    .wifi-inline-form { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; margin-top: 14px; }
+    .wifi-inline-form .wifi-field { flex: 1 1 220px; }
+    .wifi-inline-actions { display: flex; gap: 8px; flex-wrap: wrap; padding-bottom: 2px; }
+    .wifi-scan-list { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+    .wifi-scan-item { border: 1px solid var(--border); background: #f9fbfc; color: var(--text); border-radius: 8px; padding: 6px 10px; font-size: 12px; cursor: pointer; }
+    .wifi-scan-item:hover { border-color: var(--accent); color: var(--accent-dark); }
+    .wifi-hint-inline { margin-top: 8px; }
+  </style>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <div>
+      <h1>内置WiFi管理</h1>
+    </div>
+  </div>
+  <div class="top-actions">
+    <a class="btn ghost small" id="back-panel" href="/" target="_self" title="关闭本页并返回管理面板">返回管理面板</a>
+  </div>
+</header>
+
+<main class="wifi-wrap">
+  <section class="card">
+    <h2>WiFi 开关</h2>
+    <p class="hint">开关立即生效；状态由 NetworkManager / rfkill 保存。通过 WiFi 地址打开本页面时，即使 USB 网络在线也会锁定 WiFi 开关；若设备仅通过 WiFi（STA 或 AP）联网，WiFi 开关同样置灰锁定。</p>
+    <div class="control-list">
+      <div class="control-row" id="wifi-row">
+        <div class="control-info">
+          <strong>WiFi</strong>
+          <div class="small muted" id="wifi-status">检测中…</div>
+        </div>
+        <label class="switch" title="WiFi 开关">
+          <input type="checkbox" id="wifi-toggle" role="switch" aria-label="WiFi 开关" disabled>
+          <span class="slider"></span>
+        </label>
+      </div>
+    </div>
+    <div class="msg" id="connect-msg" hidden></div>
+  </section>
+
+  <section class="card">
+    <h2>工作模式</h2>
+    <p class="hint">模式与 AP 设置保存后需重启生效，不会立即切换导致当前 WiFi 断连。STA：连接上级 WiFi；AP：本机发射热点，网段、DHCP、IPv6 与上网转发自动配置。</p>
+    <div class="wifi-mode-row">
+      <label class="wifi-mode-opt"><input type="radio" name="wifi-mode" value="sta"> STA 客户端</label>
+      <label class="wifi-mode-opt"><input type="radio" name="wifi-mode" value="ap"> AP 热点</label>
+      <button class="btn primary small" id="mode-save-btn" type="button">保存模式</button>
+    </div>
+    <div class="msg" id="mode-msg" hidden></div>
+  </section>
+
+  <section class="card">
+    <div class="wifi-card-head">
+      <div>
+        <h2>STA WiFi 网络</h2>
+        <p class="hint">默认已保存网络 82。添加或替换 WiFi 只需填写名称和密码；保存后重启生效。</p>
+      </div>
+    </div>
+    <div class="table-wrap">
+      <table class="device-table wifi-table">
+        <thead>
+          <tr><th>WiFi 名称</th><th>密码</th><th>状态</th><th>操作</th></tr>
+        </thead>
+        <tbody id="wifi-list-body">
+          <tr><td colspan="4" class="table-empty">加载中…</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="wifi-inline-form">
+      <input type="hidden" id="sta-edit-id">
+      <label class="wifi-field">
+        <span>WiFi 名称（SSID）<em>*</em></span>
+        <input class="text-input" id="sta-ssid" type="text" maxlength="32" placeholder="例如 82" autocomplete="off">
+      </label>
+      <label class="wifi-field">
+        <span>密码</span>
+        <input class="text-input" id="sta-password" type="password" maxlength="63" placeholder="留空为开放网络" autocomplete="new-password">
+      </label>
+      <div class="wifi-inline-actions">
+        <button class="btn primary" id="sta-save-btn" type="button">保存并替换当前 STA</button>
+        <button class="btn ghost" id="sta-reset-btn" type="button" hidden>取消编辑</button>
+      </div>
+    </div>
+    <div class="small muted wifi-hint-inline" id="sta-password-hint">密码留空表示开放网络；填写时需 8–63 位。</div>
+    <div class="actions">
+      <button class="btn ghost small" id="wifi-scan-btn" type="button">扫描附近 WiFi</button>
+      <span class="small muted" id="wifi-scan-status"></span>
+    </div>
+    <div class="wifi-scan-list" id="wifi-scan-results" hidden></div>
+    <div class="msg" id="wifi-sta-msg" hidden></div>
+  </section>
+
+  <section class="card">
+    <h2>AP 热点设置</h2>
+    <p class="hint">保存后重启生效。AP 客户端使用的 IPv4 / IPv6 网段、DHCP、DNS 与上网转发（含插卡或 USB 有线网卡作为 WAN）全部自动配置，无需设置防火墙。</p>
+    <div class="wifi-form-grid">
+      <label class="wifi-field">
+        <span>名字（SSID）<em>*</em></span>
+        <input class="text-input" id="ap-ssid" type="text" maxlength="32" placeholder="UFI" autocomplete="off">
+      </label>
+      <label class="wifi-field">
+        <span>信道<em>*</em></span>
+        <select class="audio-select" id="ap-channel"></select>
+      </label>
+      <label class="wifi-field">
+        <span>加密<em>*</em></span>
+        <select class="audio-select" id="ap-encryption">
+          <option value="wpa2">WPA2-PSK</option>
+          <option value="open">开放（无密码）</option>
+        </select>
+      </label>
+      <label class="wifi-field">
+        <span>密码</span>
+        <input class="text-input" id="ap-password" type="password" maxlength="63" placeholder="WPA2 密码 8–63 位" autocomplete="new-password">
+      </label>
+      <label class="wifi-field">
+        <span>隐藏</span>
+        <span class="wifi-check"><input type="checkbox" id="ap-hidden"> 隐藏 SSID（不广播热点名称）</span>
+      </label>
+    </div>
+    <div class="actions">
+      <button class="btn primary" id="ap-save-btn" type="button">保存 AP 设置（重启生效）</button>
+    </div>
+    <div class="msg" id="ap-msg" hidden></div>
+  </section>
+</main>
+
+<!--UFI_CSRF-->
+<script src="/dialog.js"></script>
+<script src="/wifi.js"></script>
+</body>
+</html>

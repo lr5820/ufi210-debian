@@ -1,0 +1,27 @@
+#!/bin/sh
+set -u
+
+iface="${1:-}"
+[ -n "$iface" ] || exit 0
+base="/proc/sys/net/ipv6/conf/$iface"
+[ -d "$base" ] || exit 0
+
+write_sysctl() {
+    key=$1
+    val=$2
+    [ -w "$base/$key" ] || return 0
+    printf '%s\n' "$val" > "$base/$key" 2>/dev/null || true
+}
+
+case "$iface" in
+    wlan0)
+        write_sysctl accept_ra 0
+        write_sysctl autoconf 0
+        ;;
+    wwan[0-7])
+        write_sysctl accept_ra 2
+        write_sysctl accept_ra_defrtr 1
+        write_sysctl autoconf 1
+        ;;
+esac
+exit 0

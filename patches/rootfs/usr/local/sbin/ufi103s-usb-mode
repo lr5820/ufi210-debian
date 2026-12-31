@@ -1,0 +1,16 @@
+#!/bin/sh
+set -eu
+ROLE=/sys/class/udc/ci_hdrc.0/device/driver/ci_hdrc.0/role
+case "${1:-}" in
+    gadget)
+        /usr/local/sbin/ufi103s-usb-gadget start
+        ;;
+    host)
+        /usr/local/sbin/ufi103s-usb-gadget stop
+        echo host > "$ROLE"
+        ;;
+    *)
+        echo "usage: $0 {gadget|host}" >&2
+        exit 2
+        ;;
+esac

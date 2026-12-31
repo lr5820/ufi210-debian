@@ -1,0 +1,25 @@
+#!/bin/sh
+# UFI103S: turn status LEDs off by default without changing the device tree.
+#
+# Only the four real status LEDs are touched.  sim:sel / sim:en / sim:sel2 /
+# sim:en2 also appear under /sys/class/leds, but they are SIM-slot GPIOs used
+# by the modem; changing them can break 4G registration (UimUninitialized).
+set -eu
+
+LEDS_DIR="${UFI103S_LEDS_DIR:-/sys/class/leds}"
+
+for led in red:os blue:wifi green:internet mmc0::; do
+    dir="$LEDS_DIR/$led"
+    [ -e "$dir" ] || continue
+
+    # Clear kernel/default triggers first so brightness stays off.
+    if [ -w "$dir/trigger" ]; then
+        printf 'none\n' > "$dir/trigger" 2>/dev/null || true
+    fi
+    if [ -w "$dir/brightness" ]; then
+        printf '0\n' > "$dir/brightness" 2>/dev/null || true
+    fi
+    echo "ufi103s-leds-off: $led -> trigger=none brightness=0"
+done
+
+exit 0

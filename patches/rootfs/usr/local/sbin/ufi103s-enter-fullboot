@@ -1,0 +1,102 @@
+#!/bin/sh
+# Manual switch into the full (modem) boot, triggered only by the user via
+# the web panel button "完整版重启设备（修复蓝牙）".
+#   - refuses to run unless the current boot is the Lite (memory-released) one
+#   - verifies the banked full image against the rootfs manifest
+#   - writes the full boot to p12 and verifies by read-back SHA256
+#   - on mismatch, records a minimal result marker and exits WITHOUT
+#     rebooting (no p12 backup image is written)
+#   - on success, reboots into the full stage; that stage's initramfs
+#     restores the Lite boot to p12 at entry, so the user's next plain
+#     reboot from the web panel returns to Lite.
+set -u
+PATH=/usr/bin:/bin:/usr/sbin:/sbin
+export PATH
+
+BANK=/usr/lib/ufi103s/bootimg
+FULLIMG=$BANK/boot-full.img
+MANIFEST=$BANK/SHA256SUMS.txt
+BOOTDEV=/dev/mmcblk0p12
+STATE=/mnt/ufi103s/state
+RESULT=$STATE/fullboot-switch.result
+
+mkdir -p "$STATE" 2>/dev/null || true
+
+write_result() {
+    result="$1"
+    reason="${2:-}"
+    tmp="$RESULT.tmp"
+    printf 'result=%s\nreason=%s\ntime=%s\n' \
+        "$result" "$reason" "$(date +%s 2>/dev/null)" > "$tmp" 2>/dev/null || return 0
+    sync "$tmp" 2>/dev/null || true
+    mv -f "$tmp" "$RESULT" 2>/dev/null || true
+    sync "$RESULT" 2>/dev/null || true
+    return 0
+}
+
+log() {
+    echo "enter-fullboot: $*" >&2
+}
+
+fail() {
+    write_result error "$*"
+    log "$*"
+    exit 1
+}
+
+LOCKD=$STATE/.fullboot.lockd
+if ! mkdir "$LOCKD" 2>/dev/null; then
+    log "another fullboot switch is already running; aborting"
+    exit 1
+fi
+trap 'rmdir "$LOCKD" 2>/dev/null || true' EXIT INT TERM
+
+# Preserve the existing U-disk mode fallback semantics.  This only reads the
+# already-ready marker (default eMMC mode never probes or mounts a U disk).
+if ! /usr/bin/python3 /usr/local/lib/ufi103s/usbstore.py root >/dev/null 2>&1; then
+    if [ -f "$STATE/usb_mode" ] && [ ! -f "$STATE/usb_fallback" ]; then
+        printf 'reason=fullboot_usb_unavailable\nsource=runtime\ntime=%s\n' \
+            "$(date +%s 2>/dev/null)" > "$STATE/usb_fallback.tmp" 2>/dev/null && \
+            mv -f "$STATE/usb_fallback.tmp" "$STATE/usb_fallback" 2>/dev/null || true
+        sync "$STATE/usb_fallback" 2>/dev/null || true
+    fi
+fi
+
+model=$(tr -d '\0' < /proc/device-tree/model 2>/dev/null || true)
+case "$model" in
+    *"Lite v2"*) : ;;
+    *) fail "refusing: current boot is not Lite (model=$model)" ;;
+esac
+
+[ -s "$FULLIMG" ] || fail "boot bank full image missing: $FULLIMG"
+[ -s "$MANIFEST" ] || fail "boot bank manifest missing: $MANIFEST"
+want=$(sed -n 's/^\([0-9a-f]*\)  boot-full\.img$/\1/p' "$MANIFEST" | head -n 1)
+[ -n "$want" ] || fail "manifest has no boot-full.img sha256"
+have=$(sha256sum "$FULLIMG" 2>/dev/null | cut -d ' ' -f 1)
+[ "$have" = "$want" ] || fail "bank boot-full.img sha256 mismatch have=$have want=$want"
+fsz=$(wc -c < "$FULLIMG" | tr -d ' \t')
+case "$fsz" in
+    ''|*[!0-9]*) fail "cannot determine full image size" ;;
+esac
+[ "$fsz" -gt 0 ] && [ "$fsz" -le 20971520 ] || fail "full image size out of range: $fsz"
+
+log "writing full boot to p12: size=$fsz sha256=$want"
+if ! dd if="$FULLIMG" of="$BOOTDEV" bs=1M conv=fsync 2>/dev/null; then
+    fail "write to p12 failed; NOT rebooting"
+fi
+sync 2>/dev/null || true
+have=$(dd if="$BOOTDEV" bs=1M 2>/dev/null | head -c "$fsz" | sha256sum | cut -d ' ' -f 1)
+if [ "$have" != "$want" ]; then
+    fail "read-back mismatch have=$have want=$want; NOT rebooting"
+fi
+
+write_result ok "fullboot_written"
+log "full boot written and verified; rebooting into full stage"
+sync 2>/dev/null || true
+sleep 2
+systemctl reboot 2>/dev/null || reboot -f 2>/dev/null || true
+sleep 5
+reboot -f 2>/dev/null || true
+while true; do
+    sleep 5
+done

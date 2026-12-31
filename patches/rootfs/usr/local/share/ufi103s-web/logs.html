@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>系统日志</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <div>
+      <h1>系统日志</h1>
+    </div>
+  </div>
+  <div class="top-actions">
+    <a class="btn ghost small" id="back-panel" href="/" target="_self" title="关闭本页并返回管理面板">返回管理面板</a>
+  </div>
+</header>
+
+<main class="logs-wrap">
+  <section class="card logs-card">
+    <div class="logs-head">
+      <div class="log-tabs" role="tablist" aria-label="日志类型">
+        <button class="log-tab active" type="button" role="tab" aria-selected="true" data-log="system" id="tab-system">系统日志</button>
+        <button class="log-tab" type="button" role="tab" aria-selected="false" data-log="kernel" id="tab-kernel">内核日志</button>
+      </div>
+      <div class="logs-tools">
+        <label class="small muted" for="log-lines">显示行数
+          <select class="audio-select" id="log-lines">
+            <option value="100">100</option>
+            <option value="200">200</option>
+            <option value="500">500</option>
+            <option value="1000" selected>1000</option>
+            <option value="1500">1500</option>
+            <option value="2000">2000</option>
+            <option value="2500">2500</option>
+            <option value="3000">3000</option>
+            <option value="all">全部</option>
+          </select>
+        </label>
+        <label class="small muted"><input type="checkbox" id="log-auto" checked> 自动刷新 5 秒</label>
+        <button class="btn primary small" id="log-refresh-btn" type="button">刷新</button>
+        <button class="btn ghost small" id="log-download-btn" type="button">下载当前日志</button>
+      </div>
+    </div>
+    <p class="hint" id="log-hint">系统日志来自 journalctl（当前启动周期），按时间顺序显示最近日志。</p>
+    <div class="msg" id="log-msg" hidden></div>
+    <pre class="log-view" id="log-view">加载中…</pre>
+    <div class="logs-foot small muted">
+      <span id="log-stat">等待加载</span>
+      <span>选择“全部”会读取完整日志，数据较多时加载会稍慢</span>
+    </div>
+  </section>
+</main>
+<script src="/logs.js"></script>
+</body>
+</html>

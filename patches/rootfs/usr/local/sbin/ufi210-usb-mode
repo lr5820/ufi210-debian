@@ -1,0 +1,83 @@
+#!/bin/sh
+# UFI210 USB 工作模式切换（network = RNDIS+ACM gadget，host = OTG host）。
+# 状态写入 /mnt/ufi103s/state/usb_mode，供网页面板与 90 秒自动切换服务读取。
+set -eu
+
+STATE_DIR=/mnt/ufi103s/state
+MODE_FILE="$STATE_DIR/usb_mode"
+GADGET=/sys/kernel/config/usb_gadget/g1
+UDC="$(ls /sys/class/udc 2>/dev/null | head -n 1 || true)"
+
+usage() {
+    echo "usage: ufi210-usb-mode {show|network|host}" >&2
+    exit 2
+}
+
+role_file() {
+    [ -n "$UDC" ] || return 1
+    printf '/sys/class/udc/%s/device/driver/%s/role\n' "$UDC" "$UDC"
+    return 0
+}
+
+write_mode() {
+    mode="$1"
+    source="$2"
+    mkdir -p "$STATE_DIR" 2>/dev/null || true
+    tmp="$MODE_FILE.tmp"
+    {
+        printf 'mode=%s\n' "$mode"
+        printf 'source=%s\n' "$source"
+        printf 'updated=%s\n' "$(date +%s 2>/dev/null || echo 0)"
+    } > "$tmp"
+    mv -f "$tmp" "$MODE_FILE"
+}
+
+unbind_gadget() {
+    [ -n "$UDC" ] || return 0
+    if [ -r "$GADGET/UDC" ] && [ "$(cat "$GADGET/UDC")" = "$UDC" ]; then
+        printf '\n' > "$GADGET/UDC" 2>/dev/null || true
+    fi
+}
+
+set_role() {
+    rf="$(role_file || true)"
+    [ -n "$rf" ] && [ -w "$rf" ] || return 1
+    echo "$1" > "$rf"
+    return 0
+}
+
+mode_network() {
+    set_role gadget 2>/dev/null || true
+    systemctl stop ufi210-usb-watchdog.timer 2>/dev/null || true
+    /usr/sbin/ufi210-usb-gadget rebuild
+    /usr/sbin/ufi210-usb-network || true
+    systemctl try-restart dnsmasq.service 2>/dev/null || true
+    systemctl start ufi210-usb-watchdog.timer 2>/dev/null || true
+    write_mode network "$2"
+}
+
+mode_host() {
+    systemctl stop ufi210-usb-watchdog.timer 2>/dev/null || true
+    unbind_gadget
+    if ! set_role host; then
+        echo "ufi210-usb-mode: OTG host role is not supported by this controller" >&2
+        write_mode network "$2"
+        return 0
+    fi
+    write_mode host "$2"
+}
+
+case "${1:-show}" in
+    show)
+        if [ -r "$MODE_FILE" ]; then cat "$MODE_FILE"; else echo "mode=network"; fi
+        ;;
+    network)
+        mode_network network "${2:-manual}"
+        ;;
+    host)
+        mode_host host "${2:-manual}"
+        ;;
+    *)
+        usage
+        ;;
+esac

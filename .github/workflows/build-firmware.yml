@@ -1,0 +1,110 @@
+name: 编译 UFI210 Debian 刷机固件
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 固件版本号（用于发布包命名）
+        required: true
+        default: v2026.12.31-bt-web
+  push:
+    branches:
+      - main
+      - feat/ufi210-bt-web-upgrade
+
+permissions:
+  contents: read
+
+env:
+  FIRMWARE_VERSION: ${{ github.event.inputs.version || 'v2026.12.31-bt-web' }}
+
+jobs:
+  build:
+    name: 编译内核 + Debian rootfs + 刷机包
+    runs-on: ubuntu-22.04
+    timeout-minutes: 355
+    steps:
+      - name: 检出源码
+        uses: actions/checkout@v4
+
+      - name: 准备本机私有构建输入
+        run: |
+          set -eux
+          mkdir -p resource/backup/0.modem/image resource/backup/persist launch
+          xz -dc ci/stock-boot-ufi210-zy143l.img.xz > resource/backup/19.boot.img
+          test "$(stat -c %s resource/backup/19.boot.img)" = "33554432"
+          # modem / persist 分区内容只在设备上被读取（rootfs 中仅生成指向
+          # /firmware/image 与 /persist 的符号链接），构建期只做非空占位，
+          # 用于生成 WCNSS/MPSS 清单，不进入发布包。
+          for name in wcnss.mdt wcnss.b00 wcnss.b01 wcnss.b02 wcnss.b04 \
+                      wcnss.b06 wcnss.b09 wcnss.b10 wcnss.b11 wcnss.b12; do
+            printf 'ufi210-ci-placeholder:%s\n' "$name" > "resource/backup/0.modem/image/$name"
+          done
+          for name in mba.mbn modem.mdt modem.b00 modem.b01 modem.b02 modem.b03 \
+                      modem.b05 modem.b06 modem.b07 modem.b08 modem.b09 modem.b10 \
+                      modem.b11 modem.b12 modem.b13 modem.b14 modem.b15 modem.b16 \
+                      modem.b19 modem.b20 modem.b21 modem.b22 modem.b23 modem.b24; do
+            printf 'ufi210-ci-placeholder:%s\n' "$name" > "resource/backup/0.modem/image/$name"
+          done
+          printf 'ufi210-ci-placeholder:WCNSS_qcom_wlan_nv.bin\n' \
+            > resource/backup/persist/WCNSS_qcom_wlan_nv.bin
+          ls -la resource/backup resource/backup/0.modem/image | head -20
+
+      - name: 构建构建器镜像
+        run: docker build -t ufi210-debian-builder .
+
+      - name: 编译内核与 Debian 大根卷并执行静态验收
+        run: |
+          set -euxo pipefail
+          docker run --rm --privileged \
+            --tmpfs /build:rw,exec,dev,nosuid,size=7g \
+            -e MSM8909_IN_CONTAINER=1 \
+            -e FORCE=1 \
+            -e SOURCE_DATE_EPOCH=1781860238 \
+            -v "$PWD:/work" -w /work \
+            --entrypoint bash \
+            ufi210-debian-builder -c '
+              set -euxo pipefail
+              bash scripts/build_firmware.sh
+            '
+          ls -la out/mainline/debian-large-rootfs out/mainline/kernel
+
+      - name: 生成可复现说明
+        run: |
+          set -eu
+          cd out/mainline/debian-large-rootfs
+          {
+            printf 'result=single-pass-ci-build\n'
+            printf 'comparison=single-pass\n'
+            printf 'debian_snapshot_timestamp=20260903T000000Z\n'
+            printf 'target_partition=large-rootfs\n'
+            printf 'source_date_epoch=1781860238\n'
+            printf 'kernel_commit=410d5647742474d7ed3eaa1b12aef09df18c2633\n'
+            printf 'note=GitHub Actions 单次构建产物；逐字节可复现比较需在本地执行 build_debian_large_rootfs_reproducibly.sh\n'
+            for f in rootfs.tar.xz boot.img initramfs-zu02-debian qcdt-zu02-dw01.img \
+                     packages.txt BUILD-MANIFEST.txt WCNSS-FIRMWARE-MANIFEST.txt \
+                     MPSS-FIRMWARE-MANIFEST.txt system.img cache.img userdata.img; do
+              printf '%s  %s\n' "$(sha256sum "$f" | awk '{print $1}')" "$f"
+            done
+          } > REPRODUCIBILITY.txt
+          cat REPRODUCIBILITY.txt
+
+      - name: 打包刷机固件
+        run: |
+          set -euxo pipefail
+          SINGLE_PASS_BUILD=1 SKIP_STATIC_VERIFY=1 \
+            bash scripts/package_release_candidate.sh "$FIRMWARE_VERSION"
+          find out/release-candidate -maxdepth 3 -type f | sort
+          (cd out/release-candidate/"$FIRMWARE_VERSION" && sha256sum *.zip *.tar.xz > SHA256SUMS.upload)
+
+      - name: 上传刷机固件产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: ufi210-debian-${{ env.FIRMWARE_VERSION }}
+          path: |
+            out/release-candidate/${{ env.FIRMWARE_VERSION }}/*.zip
+            out/release-candidate/${{ env.FIRMWARE_VERSION }}/SHA256SUMS*
+            out/mainline/debian-large-rootfs/BUILD-MANIFEST.txt
+            out/mainline/debian-large-rootfs/REPRODUCIBILITY.txt
+          if-no-files-found: error
+          retention-days: 30

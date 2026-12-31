@@ -1,0 +1,7 @@
+{
+  "username": "root",
+  "iterations": 200000,
+  "salt": "1c7eed099f24565824e48bb1464726c5",
+  "hash": "d084acd4739aac5cf15afb9a8ff8dac7b8b8488ca0a36246dccb508c1940d545",
+  "secret": "c1c5574d2f55d473d9197ca65dd1a9517554145c06acb12728b869e4a48973d3"
+}

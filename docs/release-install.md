@@ -110,7 +110,7 @@ ssh root@192.168.68.1
 
 Windows 端也可直接双击运行配套的 `connect-adb.bat` 一键自动连接并打开 root 交互 shell（支持传参指定无线局域网 IP）。
 
-初始 root 密码为 `simadmin`。首次登录后立即执行：
+初始 root 密码为 `password`（8080 网页面板账号 root / `password`）。首次登录后立即执行：
 
 ```sh
 passwd

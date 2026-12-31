@@ -1,0 +1,22 @@
+#!/usr/bin/python3
+"""Apply /etc/ufi103s-wifi.json before NetworkManager starts."""
+import sys
+
+sys.path.insert(0, "/usr/local/lib/ufi103s")
+import wifimgr  # noqa: E402
+
+
+def main():
+    try:
+        info = wifimgr.apply_boot()
+    except Exception as exc:
+        print(f"ufi103s-wifi-boot: failed: {type(exc).__name__}: {exc}", flush=True)
+        return 1
+    if info.get("fallback"):
+        print(f"ufi103s-wifi-boot: fallback: {info['fallback']}", flush=True)
+    print(f"ufi103s-wifi-boot: mode={info['mode']} {info['summary']}", flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

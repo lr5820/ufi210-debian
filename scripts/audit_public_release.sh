@@ -73,8 +73,15 @@ audit_source_tree() {
             patches/initramfs/*.sh) ;;
             patches/rootfs/usr/sbin/*) ;;
             patches/rootfs/usr/local/bin/*) ;;
+            patches/rootfs/usr/local/sbin/*) ;;
+            patches/rootfs/usr/local/lib/ufi103s/*) ;;
+            patches/rootfs/usr/local/share/ufi103s-web/*) ;;
             patches/rootfs/etc/NetworkManager/conf.d/*.conf) ;;
             patches/rootfs/etc/NetworkManager/system-connections/*.nmconnection) ;;
+            patches/rootfs/etc/ufi103s-web-auth.json) ;;
+            patches/rootfs/etc/ufi103s-wifi.json) ;;
+            patches/rootfs/etc/ufi103s-nasmount.json) ;;
+            patches/rootfs/etc/ufi103s-release) ;;
             src/*.c) ;;
             scripts/*.sh|scripts/*.py|scripts/*.ps1) ;;
             *) die "公开源码树出现白名单外文件：$rel" ;;
@@ -192,7 +199,7 @@ audit_binary_tree() {
         'bootloader_changes=none' \
         'reboot_mode=warm' \
         'device_ip=192.168.68.1' \
-        'root_password=simadmin' \
+        'root_password=password' \
         'adbd=tcp-5555' \
         'usb_adb=opt-in-experimental-disabled' \
         'usb_adb_experiment_modes=rndis-adb,acm-adb,rndis-acm-adb' \

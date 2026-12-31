@@ -1,0 +1,216 @@
+#!/bin/sh
+# UFI210 系统升级（保留数据 / 恢复出厂两种语义）。
+#
+# 升级包：*.ufi210.tar.gz，内部固定目录 ufi210/：
+#   ufi210/manifest       key=value：format_version=1 / version / boot_sha256 / overlay_sha256
+#   ufi210/boot.img       可选，32 MiB 的 boot 分区镜像（Android boot image，含新内核与 initramfs）
+#   ufi210/overlay.tar.xz 可选，相对根目录 / 的系统文件增量（只覆盖包内列出的文件）
+#
+# 用法：
+#   ufi210-sysupgrade check <pkg>                     校验升级包
+#   ufi210-sysupgrade apply <pkg> [--keep-data]       立即应用（默认保留数据）
+#   ufi210-sysupgrade apply <pkg> --factory           先恢复出厂设置再应用系统文件
+#   ufi210-sysupgrade boot-apply                      开机时应用 /mnt/ufi103s/upgrade/pending.ufi210
+#
+# 保留数据模式会保存并回填：网页面板认证/无线配置、NetworkManager 连接、蓝牙配对信息。
+set -eu
+
+STATE=/mnt/ufi103s
+UPGRADE_DIR="$STATE/upgrade"
+PENDING="$UPGRADE_DIR/pending.ufi210"
+RESULT="$STATE/state/sysupgrade.result"
+KEEP_DIR="$STATE/state/upgrade-keep"
+OVERLAY_EXCLUDES='mnt/ufi103s
+usr/lib/ufi210/defaults'
+
+log() {
+    logger -t ufi210-sysupgrade -- "$*" 2>/dev/null || true
+    echo "ufi210-sysupgrade: $*" >&2
+}
+
+die() {
+    log "error: $*"
+    exit 1
+}
+
+find_boot_partition() {
+    for block in /sys/class/block/*; do
+        [ -r "$block/uevent" ] || continue
+        if grep -qx 'PARTNAME=boot' "$block/uevent"; then
+            printf '/dev/%s\n' "${block##*/}"
+            return 0
+        fi
+    done
+    return 1
+}
+
+read_manifest_value() {
+    awk -F= -v key="$2" '$1 == key {print substr($0, length(key) + 2); exit}' "$1"
+}
+
+warn_unknown() {
+    log "warning: unknown upgrade member: $*"
+}
+
+validate_package() {
+    pkg="$1"
+    work="$2"
+    [ -f "$pkg" ] || die "升级包不存在：$pkg"
+    tar -tzf "$pkg" > "$work/members" || die "升级包不是有效的 tar.gz"
+    while IFS= read -r member; do
+        case "$member" in
+            ufi210|ufi210/|ufi210/manifest|ufi210/boot.img|ufi210/overlay.tar.xz) ;;
+            ufi210/*) warn_unknown "$member" ;;
+            *) die "升级包包含非法路径：$member" ;;
+        esac
+    done < "$work/members"
+    tar -xzf "$pkg" -C "$work" ufi210/manifest ufi210/boot.img ufi210/overlay.tar.xz 2>/dev/null || true
+    [ -f "$work/ufi210/manifest" ] || die "升级包缺少 manifest"
+    manifest="$work/ufi210/manifest"
+    [ "$(read_manifest_value "$manifest" format_version)" = "1" ] \
+        || die "不支持的升级包格式版本"
+    version="$(read_manifest_value "$manifest" version)"
+    [ -n "$version" ] || die "升级包缺少 version"
+
+    if [ -f "$work/ufi210/boot.img" ]; then
+        want="$(read_manifest_value "$manifest" boot_sha256)"
+        [ -n "$want" ] || die "升级包含 boot.img 但 manifest 缺少 boot_sha256"
+        have="$(sha256sum "$work/ufi210/boot.img" | awk '{print $1}')"
+        [ "$have" = "$want" ] || die "boot.img SHA256 不匹配"
+        size="$(wc -c < "$work/ufi210/boot.img" | tr -d ' ')"
+        [ "$size" -eq 33554432 ] || die "boot.img 大小必须为 32 MiB，实际 $size"
+    fi
+    if [ -f "$work/ufi210/overlay.tar.xz" ]; then
+        want="$(read_manifest_value "$manifest" overlay_sha256)"
+        [ -n "$want" ] || die "升级包含 overlay 但 manifest 缺少 overlay_sha256"
+        have="$(sha256sum "$work/ufi210/overlay.tar.xz" | awk '{print $1}')"
+        [ "$have" = "$want" ] || die "overlay.tar.xz SHA256 不匹配"
+        tar -tJf "$work/ufi210/overlay.tar.xz" > "$work/overlay-members" \
+            || die "overlay.tar.xz 无效"
+        while IFS= read -r member; do
+            case "$member" in
+                /*|*..*) die "overlay 包含越界路径：$member" ;;
+            esac
+        done < "$work/overlay-members"
+    fi
+    [ -f "$work/ufi210/boot.img" ] || [ -f "$work/ufi210/overlay.tar.xz" ] \
+        || die "升级包为空（既无 boot.img 也无 overlay）"
+    echo "$version"
+}
+
+save_keepdata() {
+    rm -rf "$KEEP_DIR"
+    mkdir -p "$KEEP_DIR/etc" "$KEEP_DIR/NetworkManager" "$KEEP_DIR/bluetooth" 2>/dev/null || true
+    for name in ufi103s-web-auth.json ufi103s-wifi.json ufi103s-nasmount.json; do
+        [ -f "/etc/$name" ] && cp -a "/etc/$name" "$KEEP_DIR/etc/$name"
+    done
+    [ -d /etc/NetworkManager/system-connections ] && \
+        cp -a /etc/NetworkManager/system-connections/. "$KEEP_DIR/NetworkManager/" 2>/dev/null || true
+    [ -d /var/lib/bluetooth ] && \
+        cp -a /var/lib/bluetooth/. "$KEEP_DIR/bluetooth/" 2>/dev/null || true
+}
+
+restore_keepdata() {
+    [ -d "$KEEP_DIR" ] || return 0
+    for name in ufi103s-web-auth.json ufi103s-wifi.json ufi103s-nasmount.json; do
+        [ -f "$KEEP_DIR/etc/$name" ] && cp -a "$KEEP_DIR/etc/$name" "/etc/$name"
+    done
+    [ -d "$KEEP_DIR/NetworkManager" ] && \
+        cp -a "$KEEP_DIR/NetworkManager/." /etc/NetworkManager/system-connections/ 2>/dev/null || true
+    [ -d "$KEEP_DIR/bluetooth" ] && \
+        cp -a "$KEEP_DIR/bluetooth/." /var/lib/bluetooth/ 2>/dev/null || true
+    chmod 0600 /etc/ufi103s-web-auth.json 2>/dev/null || true
+    rm -rf "$KEEP_DIR"
+}
+
+write_result() {
+    mkdir -p "$STATE/state" 2>/dev/null || true
+    {
+        printf 'result=%s\n' "$1"
+        printf 'detail=%s\n' "$2"
+        printf 'time=%s\n' "$(date +%s 2>/dev/null || echo 0)"
+    } > "$RESULT.tmp"
+    mv -f "$RESULT.tmp" "$RESULT"
+    sync
+}
+
+apply_package() {
+    pkg="$1"
+    keep=1
+    factory=0
+    case "${2:-}" in
+        --keep-data|'') keep=1 ;;
+        --factory) keep=0; factory=1 ;;
+        *) die "未知选项：${2:-}" ;;
+    esac
+
+    work="$(mktemp -d /tmp/ufi210-upgrade.XXXXXX)" || die "无法创建临时目录"
+    trap 'rm -rf -- "$work"' EXIT INT TERM HUP
+
+    version="$(validate_package "$pkg" "$work")"
+    log "applying UFI210 upgrade version=$version keep_data=$keep"
+
+    if [ "$factory" = 1 ]; then
+        /usr/local/sbin/ufi210-factory-reset || true
+    elif [ "$keep" = 1 ]; then
+        save_keepdata
+    fi
+
+    if [ -f "$work/ufi210/overlay.tar.xz" ]; then
+        log "extracting rootfs overlay"
+        tar -xJf "$work/ufi210/overlay.tar.xz" -C / --no-overwrite-dir \
+            --exclude='./mnt/ufi103s' --exclude='./mnt/ufi103s/*' \
+            --exclude='./usr/lib/ufi210/defaults' --exclude='./usr/lib/ufi210/defaults/*' \
+            || die "写入 rootfs overlay 失败"
+        sync
+    fi
+
+    if [ -f "$work/ufi210/boot.img" ]; then
+        bootdev="$(find_boot_partition || true)"
+        [ -n "$bootdev" ] || die "未找到 boot 分区"
+        want="$(read_manifest_value "$work/ufi210/manifest" boot_sha256)"
+        log "writing $bootdev"
+        dd if="$work/ufi210/boot.img" of="$bootdev" bs=1M conv=fsync 2>/dev/null \
+            || die "写入 boot 分区失败"
+        sync
+        have="$(dd if="$bootdev" bs=1M count=32 2>/dev/null | sha256sum | awk '{print $1}')"
+        [ "$have" = "$want" ] || die "boot 分区回读校验失败"
+    fi
+
+    if [ "$keep" = 1 ] && [ "$factory" = 0 ]; then
+        restore_keepdata
+    fi
+
+    rm -f "$PENDING" 2>/dev/null || true
+    write_result ok "version=$version keep_data=$keep"
+    log "upgrade applied: version=$version"
+}
+
+case "${1:-}" in
+    check)
+        [ -n "${2:-}" ] || die "usage: ufi210-sysupgrade check <pkg>"
+        work="$(mktemp -d /tmp/ufi210-upgrade.XXXXXX)"
+        trap 'rm -rf -- "$work"' EXIT INT TERM HUP
+        version="$(validate_package "$2" "$work")"
+        echo "version=$version"
+        [ -f "$work/ufi210/boot.img" ] && echo "has_boot=1" || echo "has_boot=0"
+        [ -f "$work/ufi210/overlay.tar.xz" ] && echo "has_overlay=1" || echo "has_overlay=0"
+        ;;
+    apply)
+        [ -n "${2:-}" ] || die "usage: ufi210-sysupgrade apply <pkg> [--keep-data|--factory]"
+        apply_package "$2" "${3:-}"
+        ;;
+    boot-apply)
+        [ -f "$PENDING" ] || exit 0
+        log "pending upgrade found at boot"
+        apply_package "$PENDING" --keep-data || {
+            write_result failed "boot-apply failed"
+            rm -f "$PENDING" 2>/dev/null || true
+            exit 0
+        }
+        ;;
+    *)
+        echo "usage: ufi210-sysupgrade {check <pkg>|apply <pkg> [--keep-data|--factory]|boot-apply}" >&2
+        exit 2
+        ;;
+esac

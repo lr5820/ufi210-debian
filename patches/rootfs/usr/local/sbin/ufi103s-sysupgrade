@@ -1,0 +1,77 @@
+#!/usr/bin/env python3
+"""UFI103S sysupgrade helper.
+
+Usage:
+  ufi103s-sysupgrade status
+  ufi103s-sysupgrade cancel
+  ufi103s-sysupgrade /path/to/ufi103s-squashfs-sysupgrade.bin [--reboot]
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, "/usr/local/lib/ufi103s")
+import upgrade_common as uc  # noqa: E402
+
+
+def usage(code=2):
+    print(__doc__.strip())
+    raise SystemExit(code)
+
+
+def main():
+    args = sys.argv[1:]
+    if not args:
+        usage()
+    if args[0] == "status":
+        pending = uc.pending_info()
+        cur = uc.current_info()
+        print(f"current: version={cur['version']} kernel={cur['kernel']} "
+              f"size={cur['squashfs_size']} sha256={cur['sha256']}")
+        if pending:
+            print(f"pending: version={pending.get('version')} "
+                  f"size={pending.get('size')} sha256={pending.get('sha256')} "
+                  f"payload={pending.get('payload_present')} "
+                  f"storage={pending.get('storage')}")
+        else:
+            print("pending: none")
+        return
+    if args[0] == "cancel":
+        print("removed" if uc.cancel_pending() else "nothing to cancel")
+        return
+    reboot = False
+    path = None
+    for arg in args:
+        if arg == "--reboot":
+            reboot = True
+        elif path is None:
+            path = Path(arg)
+        else:
+            usage()
+    if path is None:
+        usage()
+    try:
+        manifest = uc.stage_package_file(path)
+    except (uc.UpgradeError, OSError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        raise SystemExit(1)
+    print(
+        f"staged upgrade: version={manifest['version']} size={manifest['size']} "
+        f"sha256={manifest['sha256']} storage={manifest.get('storage')}"
+    )
+    print("next step: reboot the device to apply (systemctl reboot)")
+    if reboot:
+        os.sync()
+        systemctl = shutil.which("systemctl") or "/usr/bin/systemctl"
+        subprocess.run([systemctl, "reboot"], check=False)
+    else:
+        print("reboot to apply: systemctl reboot")
+
+
+if __name__ == "__main__":
+    main()

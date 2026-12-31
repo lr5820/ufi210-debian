@@ -1,0 +1,245 @@
+#!/usr/bin/python3
+"""Correct UFI103S timestamps written before NTP sync.
+
+The UFI103S/MSM8916 dongles have no battery-backed RTC (PM8916 RTC starts at
+1970 after every cold power-up). initramfs and early boot therefore report an
+old time until systemd-timesyncd syncs over the network. After NTP sync this
+helper rewrites pre-NTP state timestamps written during this boot (boot_ok and
+boot_ok_health, including stale values such as 2026-12-22 restored from an old
+fake-hwclock file) and refreshes the persistent fake-hwclock time. It
+intentionally never writes to /dev/rtc0.
+"""
+from __future__ import annotations
+
+import os
+import re
+import stat
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+STATE_DIR = Path(os.environ.get("UFI103S_STATE_DIR", "/mnt/ufi103s/state"))
+STATE_MOUNT = Path(os.environ.get("UFI103S_STATE_MOUNT", "/mnt/ufi103s"))
+WAIT_SECS = int(os.environ.get("UFI103S_CLOCK_WAIT", "180"))
+MIN_SANE_EPOCH = 1704067200  # 2024-01-01T00:00:00Z
+# Small tolerance for uptime/wall-clock rounding when deriving boot_start.
+BOOT_START_SLACK = 2
+# Upper bound for detecting timestamps that ran ahead before NTP correction.
+FUTURE_SLACK = 300
+TIME_TOKEN_RE = re.compile(r"(?<!\S)time=(\d+)(?=\s|$)")
+
+
+def log(message: str) -> None:
+    print(f"ufi103s-clock-sync: {message}", flush=True)
+
+
+def ntp_synchronized() -> bool:
+    try:
+        res = subprocess.run(
+            ["timedatectl", "show", "-p", "NTPSynchronized", "--value"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+    except Exception:
+        return False
+    return res.returncode == 0 and res.stdout.strip() == "yes"
+
+
+def wait_for_sync() -> bool:
+    deadline = time.monotonic() + max(0, WAIT_SECS)
+    while True:
+        if ntp_synchronized() and time.time() >= MIN_SANE_EPOCH:
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(2)
+
+
+def uptime_seconds() -> float:
+    try:
+        raw = Path("/proc/uptime").read_text(encoding="ascii").split()[0]
+        return float(raw)
+    except Exception:
+        return 0.0
+
+
+def state_is_mounted() -> bool:
+    """Confirm the persistent state directory lives on a mounted filesystem."""
+    if os.environ.get("UFI103S_STATE_DIR"):
+        return STATE_DIR.is_dir()
+    targets = {str(STATE_MOUNT), str(STATE_DIR)}
+    try:
+        with open("/proc/self/mountinfo", encoding="utf-8") as fp:
+            for line in fp:
+                parts = line.split()
+                if len(parts) <= 4:
+                    continue
+                mountpoint = parts[4].replace("\\040", " ")
+                if mountpoint in targets:
+                    return STATE_DIR.is_dir()
+    except OSError:
+        return False
+    return False
+
+
+def save_fake_hwclock() -> bool:
+    exe = "/usr/sbin/fake-hwclock"
+    if not os.path.exists(exe):
+        log("fake-hwclock not present; skipping saved clock update")
+        return False
+    try:
+        res = subprocess.run(
+            [exe, "save"], capture_output=True, text=True, timeout=10, check=False
+        )
+    except Exception as exc:
+        log(f"fake-hwclock save failed: {exc}")
+        return False
+    if res.returncode != 0:
+        detail = (res.stderr or res.stdout or "").strip()
+        log(f"fake-hwclock save failed: {detail or res.returncode}")
+        return False
+    return True
+
+
+def _atomic_write(path: Path, content: str, now: int) -> None:
+    st = path.stat()
+    tmp = path.with_name(path.name + ".clocktmp")
+    tmp.write_text(content, encoding="utf-8")
+    os.chmod(tmp, stat.S_IMODE(st.st_mode))
+    try:
+        os.chown(tmp, st.st_uid, st.st_gid)
+    except OSError:
+        pass
+    os.replace(tmp, path)
+    os.utime(path, (now, now))
+
+
+def _time_wrong(value: int, boot_start: int, now: int) -> bool:
+    return value < boot_start or value > now + FUTURE_SLACK
+
+
+def _mtime_wrong(st: os.stat_result, boot_start: int, now: int) -> bool:
+    mtime = int(st.st_mtime)
+    return mtime < boot_start or mtime > now + FUTURE_SLACK
+
+
+def fix_kv_time(path: Path, now: int) -> bool:
+    """Historical rule for last_upgrade/upgrade_failed: fix < 2024 only."""
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except OSError:
+        return False
+    changed = False
+    out = []
+    for line in raw.splitlines():
+        if line.startswith("time="):
+            value = line[5:].strip()
+            if value.isdigit() and int(value) < MIN_SANE_EPOCH:
+                out.append(f"time={now}")
+                changed = True
+                continue
+        out.append(line)
+    if not changed:
+        return False
+    content = "\n".join(out) + ("\n" if raw.endswith("\n") else "")
+    _atomic_write(path, content, now)
+    return True
+
+
+def fix_boot_ok(path: Path, now: int, boot_start: int) -> bool:
+    try:
+        raw = path.read_text(encoding="utf-8")
+        st = path.stat()
+    except OSError:
+        return False
+    value = int(raw.strip()) if raw.strip().isdigit() else None
+    content_bad = value is not None and _time_wrong(value, boot_start, now)
+    mtime_bad = _mtime_wrong(st, boot_start, now)
+    if not content_bad and not mtime_bad:
+        return False
+    if content_bad:
+        _atomic_write(path, f"{now}\n", now)
+    else:
+        os.utime(path, (now, now))
+    return True
+
+
+def fix_boot_ok_health(path: Path, now: int, boot_start: int) -> bool:
+    try:
+        raw = path.read_text(encoding="utf-8")
+        st = path.stat()
+    except OSError:
+        return False
+    changed_content = False
+
+    def repl(match: re.Match[str]) -> str:
+        nonlocal changed_content
+        value = int(match.group(1))
+        if _time_wrong(value, boot_start, now):
+            changed_content = True
+            return f"time={now}"
+        return match.group(0)
+
+    updated = TIME_TOKEN_RE.sub(repl, raw)
+    mtime_bad = _mtime_wrong(st, boot_start, now)
+    if not changed_content and not mtime_bad:
+        return False
+    if changed_content:
+        _atomic_write(path, updated, now)
+    else:
+        os.utime(path, (now, now))
+    return True
+
+
+def fix_state(now: int, boot_start: int) -> int:
+    if not STATE_DIR.is_dir():
+        log(f"state directory {STATE_DIR} not present")
+        return 0
+    changed = 0
+    for name in ("last_upgrade", "upgrade_failed"):
+        if fix_kv_time(STATE_DIR / name, now):
+            changed += 1
+            log(f"corrected pre-NTP timestamp in {name}")
+    if fix_boot_ok(STATE_DIR / "boot_ok", now, boot_start):
+        changed += 1
+        log("corrected pre-NTP timestamp in boot_ok")
+    if fix_boot_ok_health(STATE_DIR / "boot_ok_health", now, boot_start):
+        changed += 1
+        log("corrected pre-NTP timestamp in boot_ok_health")
+    return changed
+
+
+def main() -> int:
+    if not wait_for_sync():
+        log(
+            "NTP not synchronized within "
+            f"{WAIT_SECS}s (epoch={int(time.time())}); skipping"
+        )
+        return 0
+    now = int(time.time())
+    uptime = uptime_seconds()
+    boot_start = int(now - uptime) - BOOT_START_SLACK
+    changed = fix_state(now, boot_start)
+    if state_is_mounted() and os.access(STATE_DIR, os.W_OK):
+        saved = save_fake_hwclock()
+    else:
+        log(f"state directory {STATE_DIR} not mounted/writable; skipping fake-hwclock save")
+        saved = False
+    try:
+        os.sync()
+    except OSError:
+        pass
+    stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now))
+    log(
+        f"completed at {stamp} (epoch={now}) boot_start={boot_start} "
+        f"state_fixed={changed} fake_hwclock_saved={saved} "
+        "rtc_written=False (no battery-backed RTC)"
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

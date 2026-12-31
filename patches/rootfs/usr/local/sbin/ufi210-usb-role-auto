@@ -1,0 +1,48 @@
+#!/bin/sh
+# 开机 90 秒后自动切换 USB 工作模式（参考 UFI00-debian13 的 ufi103s-usb-role）：
+#   - 90 秒内已经有 USB 主机枚举了 RNDIS+ACM 复合设备：保持 network 模式；
+#   - 90 秒后仍未连接到任何 USB 主机：切换到 host 模式，让设备作为 USB 主机工作。
+# 可用 /mnt/ufi103s/config/usb_auto 覆盖参数（延迟秒数 / 目标模式 / 关闭自动切换）：
+#   enabled=0|1   delay=90   target=host|network
+set -eu
+
+CONF=/mnt/ufi103s/config/usb_auto
+DELAY=90
+ENABLED=1
+TARGET=host
+
+if [ -r "$CONF" ]; then
+    while IFS='=' read -r key value; do
+        case "$key" in
+            delay) DELAY="${value:-90}" ;;
+            enabled) ENABLED="${value:-1}" ;;
+            target) TARGET="${value:-host}" ;;
+        esac
+    done < "$CONF"
+fi
+
+case "$DELAY" in
+    ''|*[!0-9]*) DELAY=90 ;;
+esac
+
+[ "$ENABLED" = "1" ] || exit 0
+sleep "$DELAY"
+
+UDC="$(ls /sys/class/udc 2>/dev/null | head -n 1 || true)"
+[ -n "$UDC" ] || exit 0
+
+state="$(cat "/sys/class/udc/$UDC/state" 2>/dev/null || echo unknown)"
+case "$state" in
+    configured|suspended)
+        # USB 主机已经枚举复合设备，保持 network 模式。
+        /usr/local/sbin/ufi210-usb-mode network auto-connected >/dev/null 2>&1 || true
+        exit 0
+        ;;
+esac
+
+logger -t ufi210-usb-role-auto -- "no USB host attached after ${DELAY}s (udc state=$state); switching to $TARGET"
+case "$TARGET" in
+    host) /usr/local/sbin/ufi210-usb-mode host auto-90s >/dev/null 2>&1 || true ;;
+    *) /usr/local/sbin/ufi210-usb-mode network auto-90s >/dev/null 2>&1 || true ;;
+esac
+exit 0

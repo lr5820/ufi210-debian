@@ -1,0 +1,97 @@
+#!/bin/sh
+set -eu
+G=/sys/kernel/config/usb_gadget/g1
+CONFIGFS=/sys/kernel/config
+ROLE=/sys/class/udc/ci_hdrc.0/device/driver/ci_hdrc.0/role
+UDC=ci_hdrc.0
+
+ensure_configfs() {
+    mkdir -p "$CONFIGFS"
+    if ! mountpoint -q "$CONFIGFS"; then
+        mount -t configfs none "$CONFIGFS"
+    fi
+}
+
+cleanup() {
+    [ -d "$G" ] || return 0
+    if [ -e "$G/UDC" ]; then
+        echo "" > "$G/UDC" 2>/dev/null || true
+    fi
+    find "$G/configs" "$G/os_desc" -type l -delete 2>/dev/null || true
+    rmdir "$G"/functions/* 2>/dev/null || true
+    rmdir "$G"/configs/*/strings/0x409 2>/dev/null || true
+    rmdir "$G"/configs/* 2>/dev/null || true
+    rmdir "$G"/strings/0x409 2>/dev/null || true
+    rmdir "$G" 2>/dev/null || true
+}
+
+start_gadget() {
+    ensure_configfs
+    if [ -w "$ROLE" ]; then
+        echo gadget > "$ROLE" || true
+    fi
+    cleanup
+    mkdir -p "$G"
+    echo 0x18d1 > "$G/idVendor"
+    echo 0xd001 > "$G/idProduct"
+    echo 0x0100 > "$G/bcdDevice"
+    echo 0x0200 > "$G/bcdUSB"
+    echo 0xef > "$G/bDeviceClass"
+    echo 0x02 > "$G/bDeviceSubClass"
+    echo 0x01 > "$G/bDeviceProtocol"
+    echo 0x40 > "$G/bMaxPacketSize0"
+    echo high-speed > "$G/max_speed"
+
+    mkdir -p "$G/strings/0x409"
+    echo "OpenStick" > "$G/strings/0x409/manufacturer"
+    echo "UFI103S Debian" > "$G/strings/0x409/product"
+    echo "ufi103s-debian" > "$G/strings/0x409/serialnumber"
+
+    mkdir -p "$G/configs/c.1/strings/0x409"
+    echo "UFI103S RNDIS + ACM" > "$G/configs/c.1/strings/0x409/configuration"
+    echo 250 > "$G/configs/c.1/MaxPower"
+
+    mkdir -p "$G/functions/rndis.usb0"
+    echo 'usb%d' > "$G/functions/rndis.usb0/ifname"
+    echo "02:00:00:de:10:3a" > "$G/functions/rndis.usb0/dev_addr"
+    echo "02:00:01:de:10:3a" > "$G/functions/rndis.usb0/host_addr"
+    echo 5 > "$G/functions/rndis.usb0/qmult"
+    ln -s "$G/functions/rndis.usb0" "$G/configs/c.1/rndis.usb0"
+
+    mkdir -p "$G/functions/acm.GS0"
+    ln -s "$G/functions/acm.GS0" "$G/configs/c.1/acm.GS0"
+
+    # Microsoft OS descriptor helps Windows bind RNDIS automatically
+    echo 1 > "$G/os_desc/use"
+    echo 0xbc > "$G/os_desc/b_vendor_code"
+    echo MSFT100 > "$G/os_desc/qw_sign"
+    ln -s "$G/configs/c.1" "$G/os_desc/c.1"
+
+    echo "$UDC" > "$G/UDC"
+}
+
+ssd_host_mode() {
+    # Active external-SSD mode needs the OTG port to stay in host mode.  The
+    # initramfs already mounted the SSD; switching to gadget would disconnect
+    # it.  With the fallback marker set, eMMC is active and the normal gadget
+    # network path must be restored.
+    [ -f /mnt/ufi103s/state/ssd_mode ] && [ ! -f /mnt/ufi103s/state/ssd_fallback ]
+}
+
+case "${1:-start}" in
+    start)
+        if ssd_host_mode; then
+            exit 0
+        fi
+        start_gadget
+        ;;
+    stop) cleanup ;;
+    restart)
+        if ssd_host_mode; then
+            cleanup
+            exit 0
+        fi
+        cleanup; start_gadget
+        ;;
+    *) echo "usage: $0 {start|stop|restart}" >&2; exit 2 ;;
+esac

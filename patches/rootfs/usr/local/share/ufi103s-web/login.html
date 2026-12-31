@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>登录 · UFI</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body class="login-body">
+<main class="login-card">
+  <div class="brand center">
+    <h1>UFI</h1>
+  </div>
+  <form id="login-form" autocomplete="off">
+    <label>用户名
+      <input type="text" id="username" name="username" value="root" autocomplete="username" required>
+    </label>
+    <label>密码
+      <input type="password" id="password" name="password" autocomplete="current-password" required autofocus>
+    </label>
+    <div class="msg error" id="login-error" hidden></div>
+    <button class="btn primary full" id="login-btn" type="submit">登录</button>
+  </form>
+</main>
+<script>
+document.getElementById('login-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const btn = document.getElementById('login-btn');
+  const err = document.getElementById('login-error');
+  err.hidden = true;
+  btn.disabled = true;
+  btn.textContent = '登录中…';
+  try {
+    const res = await fetch('/api/login', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({
+        username: document.getElementById('username').value.trim(),
+        password: document.getElementById('password').value
+      })
+    });
+    const data = await res.json();
+    if (!res.ok || !data.ok) throw new Error(data.error || '登录失败');
+    window.location.href = '/';
+  } catch (e) {
+    err.textContent = e.message || '登录失败';
+    err.hidden = false;
+    btn.disabled = false;
+    btn.textContent = '登录';
+  }
+});
+</script>
+</body>
+</html>

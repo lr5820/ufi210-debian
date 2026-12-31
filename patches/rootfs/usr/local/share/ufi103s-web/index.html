@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>UFI 管理</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body class="home-body">
+<header class="topbar main-topbar home-topbar">
+  <div class="brand">
+    <div>
+      <h1><span class="brand-name">UFI</span></h1>
+    </div>
+  </div>
+  <div class="top-clock" id="top-clock" title="设备系统时间">
+    <span class="clock-value mono" id="system-clock">--:--:--</span>
+    <span class="clock-value clock-short mono" id="system-clock-short">--:--</span>
+    <span class="clock-tz" id="system-clock-tz"></span>
+    <span class="clock-ntp" id="system-clock-ntp">NTP 检测中</span>
+  </div>
+  <div class="top-actions">
+    <button class="btn ghost small" id="logout-btn" type="button">退出登录</button>
+  </div>
+</header>
+
+<nav class="home-nav" aria-label="快捷入口">
+  <a id="wifi-link" href="/wifi" title="打开内置WiFi管理">WiFi</a>
+  <a id="bt-link" href="/bluetooth" title="打开内置蓝牙管理">蓝牙</a>
+  <a id="music-link" href="/music" title="打开音乐播放器">音乐</a>
+  <a id="nas-link" href="/nas" title="打开 SMB / NAS 挂载">NAS</a>
+  <a id="logs-link" href="/logs" title="查看系统日志与内核日志">日志</a>
+</nav>
+
+<main class="wrap">
+  <article class="card status-card">
+      <h2>系统状态</h2>
+      <div class="status-hero">
+        <div class="status-hero-top">
+          <div class="status-primary">
+            <span class="status-kicker">固件版本</span>
+            <div class="status-version-row">
+              <strong class="status-version mono" id="st-version">-</strong>
+              <span class="status-pill" id="st-rootfs">-</span>
+            </div>
+          </div>
+          <div class="status-boot" id="st-uptime">-</div>
+        </div>
+        <div class="status-sha-row">
+          <span class="status-sha-label">当前 SHA256</span>
+          <code class="status-sha" id="st-sha">-</code>
+        </div>
+      </div>
+      <div class="status-grid">
+        <div class="status-tile">
+          <span>操作系统</span>
+          <strong id="st-os">-</strong>
+          <small id="st-os-version">-</small>
+        </div>
+        <div class="status-tile">
+          <span>内核版本</span>
+          <strong class="mono" id="st-kernel">-</strong>
+          <small id="st-bootok">-</small>
+        </div>
+      </div>
+      <div class="status-updated small muted" id="st-updated">最后更新 --:--:--</div>
+      <h3 class="subhead">资源</h3>
+      <div class="res-section">
+        <div class="res-head">
+          <div>
+            <div class="res-title">内存</div>
+            <div class="res-sub" id="st-mem">-</div>
+          </div>
+          <div class="res-value" id="st-mem-pct">-</div>
+        </div>
+        <div class="meter res-meter"><span id="st-mem-bar"></span></div>
+      </div>
+
+      <div class="res-section">
+        <div class="res-head">
+          <div>
+            <div class="res-title">Swap（zram）</div>
+            <div class="res-sub" id="st-zram">-</div>
+          </div>
+          <div class="res-value" id="st-zram-pct">-</div>
+        </div>
+        <div class="meter res-meter"><span id="st-zram-bar"></span></div>
+        <div class="res-foot">
+          <span class="res-chip" id="st-zram-mem">-</span>
+          <span class="res-chip" id="st-zram-ratio">-</span>
+        </div>
+      </div>
+
+      <div class="res-section">
+        <div class="res-head">
+          <div>
+            <div class="res-title">存储（f2fs）</div>
+            <div class="res-sub" id="st-disk-persist">-</div>
+          </div>
+          <div class="res-value" id="st-disk-pct">-</div>
+        </div>
+        <div class="meter res-meter"><span id="st-disk-persist-bar"></span></div>
+      </div>
+  </article>
+
+  <section class="card storage-mode-card mode-card">
+    <h2>U 盘模式</h2>
+    <p class="mode-summary">只把升级包暂存放到 U 盘，系统本身仍在内置 eMMC 运行。</p>
+    <div class="res-section mode-panel">
+      <div class="res-head">
+        <div>
+          <div class="res-title" id="storage-mode-title">内置 eMMC（默认模式）</div>
+          <div class="res-sub" id="storage-mode-detail">加载中…</div>
+        </div>
+        <div class="res-value mode-badge neutral" id="storage-mode-badge">eMMC</div>
+      </div>
+      <div class="mode-facts" id="storage-mode-facts"></div>
+    </div>
+    <div class="msg warn" id="storage-mode-warning" hidden></div>
+    <div class="actions storage-actions" id="storage-mode-actions">
+      <button class="btn primary" id="storage-enable-btn" type="button">启用 U 盘模式</button>
+      <button class="btn ghost" id="storage-disable-btn" type="button">回退到 eMMC</button>
+      <button class="btn ghost" id="storage-migrate-btn" type="button">迁移到新 U 盘</button>
+    </div>
+    <div class="msg" id="storage-mode-msg" hidden></div>
+  </section>
+
+  <section class="card ssd-mode-card mode-card">
+    <h2>高性能外置模式</h2>
+    <p class="mode-summary">把整个系统可写层（overlay）与应用数据放到外接 SSD 运行，减少内置 eMMC 写入和磨损。</p>
+    <div class="res-section mode-panel">
+      <div class="res-head">
+        <div>
+          <div class="res-title" id="ssd-mode-title">内置 eMMC（默认模式）</div>
+          <div class="res-sub" id="ssd-mode-detail">加载中…</div>
+        </div>
+        <div class="res-value mode-badge neutral" id="ssd-mode-badge">eMMC</div>
+      </div>
+      <div class="mode-facts" id="ssd-mode-facts"></div>
+    </div>
+    <div class="msg warn" id="ssd-mode-warning" hidden></div>
+    <div class="actions storage-actions" id="ssd-mode-actions">
+      <button class="btn primary" id="ssd-enable-btn" type="button">启用高性能外置模式</button>
+      <button class="btn ghost" id="ssd-disable-btn" type="button">回退到 eMMC</button>
+      <button class="btn ghost" id="ssd-migrate-btn" type="button">迁移到新 SSD</button>
+      <button class="btn ghost" id="ssd-cancel-btn" type="button">取消待应用任务</button>
+      <button class="btn primary" id="ssd-reboot-btn" type="button">重启并应用</button>
+    </div>
+    <div class="msg" id="ssd-mode-msg" hidden></div>
+  </section>
+
+  <section class="card device-ops-card">
+    <h2>设备操作</h2>
+    <p class="hint">完整版重启（修复蓝牙）：向 boot 分区刷写一次带 Modem 的完整版 boot 镜像并重启；启动阶段自动刷回 Lite v2 boot（释放内存版）镜像并校验，初始化完成后自动热重启一次，返回释放内存版，约 2 分钟，切换中请保持供电勿断电。恢复出厂会清空配置与用户数据，但保留 /mnt/ufi103s/state（含应用数据）。</p>
+    <div class="actions device-actions-grid">
+      <button class="btn ghost half" id="plain-reboot-btn" type="button">普通重启设备</button>
+      <button class="btn danger ghost half" id="factory-reset-btn" type="button">恢复出厂设置</button>
+      <button class="btn primary full" id="fullboot-btn" type="button">完整版重启设备（修复蓝牙）</button>
+    </div>
+    <p class="small muted" id="reboot-msg"></p>
+  </section>
+
+  <section class="card">
+    <h2>网络接口</h2>
+    <div class="net-list" id="st-net"><div class="net-empty">加载中…</div></div>
+  </section>
+
+  <section class="card upgrade-card">
+    <div class="card-head">
+      <div>
+        <h2>固件升级</h2>
+        <p class="hint">上传单个 sysupgrade 固件包，校验通过后点「重启并升级」应用；升级后配置重置为新固件默认，内核（boot）不在网页升级范围内。</p>
+      </div>
+    </div>
+
+    <div class="pending-box" id="pending-box">
+      <div class="pending-row">
+        <span class="dot" id="pending-dot"></span>
+        <div>
+          <strong id="pending-title">当前没有待重启的升级包</strong>
+          <div class="small muted" id="pending-detail"></div>
+        </div>
+      </div>
+      <div class="actions" id="pending-actions" hidden>
+        <button class="btn primary" id="reboot-upgrade-btn" type="button">重启并升级</button>
+        <button class="btn danger ghost" id="cancel-upgrade-btn" type="button">取消待升级</button>
+      </div>
+    </div>
+
+    <div class="upload-toggle-row">
+      <button class="btn primary" id="upload-toggle-btn" type="button">上传新固件</button>
+      <button class="btn ghost" id="refresh-btn" type="button">刷新状态</button>
+    </div>
+
+    <div class="upload-area" id="upload-area" hidden>
+      <label class="file-drop" for="fw-file">
+        <input type="file" id="fw-file" accept=".bin,.squashfs,application/octet-stream">
+        <span class="file-icon">⬆</span>
+        <strong>选择固件文件</strong>
+        <span class="small muted" id="file-hint">尚未选择文件</span>
+      </label>
+      <div class="progress-wrap" id="progress-wrap" hidden>
+        <div class="progress"><div class="progress-bar" id="progress-bar"></div></div>
+        <div class="small muted" id="progress-text">0%</div>
+      </div>
+      <div class="actions">
+        <button class="btn primary" id="upload-btn" type="button" disabled>上传并校验固件</button>
+      </div>
+    </div>
+
+    <div class="msg" id="upgrade-msg" hidden></div>
+    <div class="upgrade-record small muted">
+      <span>上次成功写入：<span id="st-last-upgrade">-</span></span>
+      <span>上次失败原因：<span id="st-failed">-</span></span>
+    </div>
+  </section>
+</main>
+
+<script src="/dialog.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>
