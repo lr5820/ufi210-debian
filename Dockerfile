@@ -9,6 +9,7 @@ RUN apt-get update \
         binutils-arm-linux-gnueabihf \
         binfmt-support \
         bison \
+        build-essential \
         ca-certificates \
         cpio \
         curl \

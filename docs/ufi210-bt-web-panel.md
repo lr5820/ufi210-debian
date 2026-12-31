@@ -92,7 +92,7 @@ mpd/BlueALSA 音乐播放）在 UFI210 上没有对应硬件/服务，面板相�
 
 `.github/workflows/build-firmware.yml`：
 
-1. 从 `ci/stock-boot-ufi210-zy143l.img.xz` 解出 `resource/backup/19.boot.img`（32 MiB 原厂 Android boot，
+1. 从 `ci/stock-boot-ufi210-zy143l.img.xz.b64`（base64 文本，避免仓库出现二进制）解出 `resource/backup/19.boot.img`（32 MiB 原厂 Android boot，
    用于 QCDT/通用 boot 复用原厂头）；
 2. 在 `resource/backup/0.modem/image/` 与 `persist/` 写入非空占位文件（rootfs 只生成符号链接，
    modem/persist 内容不打包、不进入发布物）；

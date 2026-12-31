@@ -66,6 +66,7 @@ audit_source_tree() {
             .dockerignore|.gitattributes|.gitignore|Dockerfile|LICENSE|README.md|SECURITY.md|VERSION|build.sh|install.bat|enter-fastboot.bat|connect-adb.bat|resource/README.md) ;;
             docker/kernel/Dockerfile) ;;
             .github/workflows/*.yml) ;;
+            ci/*.b64) ;;
             configs/*.config) ;;
             docs/*.md) ;;
             LICENSES/*.txt) ;;

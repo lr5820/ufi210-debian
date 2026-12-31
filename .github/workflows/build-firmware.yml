@@ -31,8 +31,9 @@ jobs:
         run: |
           set -eux
           mkdir -p resource/backup/0.modem/image resource/backup/persist launch
-          xz -dc ci/stock-boot-ufi210-zy143l.img.xz > resource/backup/19.boot.img
+          base64 -d ci/stock-boot-ufi210-zy143l.img.xz.b64 | xz -dc > resource/backup/19.boot.img
           test "$(stat -c %s resource/backup/19.boot.img)" = "33554432"
+          echo 'eaffe84114df8c663c22e6423647653d28dd1eacc12c6ae5055d3a52dd95eaf2  resource/backup/19.boot.img' | sha256sum -c -
           # modem / persist 分区内容只在设备上被读取（rootfs 中仅生成指向
           # /firmware/image 与 /persist 的符号链接），构建期只做非空占位，
           # 用于生成 WCNSS/MPSS 清单，不进入发布包。
