@@ -1055,6 +1055,13 @@ qcdt_sha256="$(sha256sum "$QCDT" | awk '{print $1}')"
 chroot "$ROOTFS" /usr/bin/qemu-arm-static /bin/bash -lc \
     'systemctl enable ufi210-firewall ufi210-usb-gadget ufi210-usb-watchdog.timer ufi210-wcnss adbd ufi210-usb-network ssh dnsmasq NetworkManager qrtr-ns rmtfs ufi210-mpss ufi210-modem-prepare ModemManager ufi210-modem-register ufi210-modem-time-sync systemd-timesyncd fstrim.timer serial-getty@ttyGS0.service bluetooth.service ufi210-web.service ufi210-usb-role-auto.service ufi210-factory-reset.service ufi210-upgrade.service >/dev/null'
 
+# bluez 的 bluetooth.service 使用 [Install] WantedBy=bluetooth.target，且包内同时带
+# /etc/init.d/bluetooth，chroot 内 systemctl enable 会委托 sysv-install 而不生成
+# multi-user.target.wants 链接。这里显式建立启用链接，保证开机由原生 unit 启动。
+install -d -m 0755 "$ROOTFS/etc/systemd/system/multi-user.target.wants"
+ln -sfn /lib/systemd/system/bluetooth.service \
+    "$ROOTFS/etc/systemd/system/multi-user.target.wants/bluetooth.service"
+
 log "清理 Debian ${TARGET_PARTITION} rootfs"
 chroot "$ROOTFS" /usr/bin/qemu-arm-static /bin/bash -lc 'apt-get clean'
 chroot "$ROOTFS" /usr/bin/qemu-arm-static /bin/bash -lc \
